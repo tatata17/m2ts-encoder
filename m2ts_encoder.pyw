@@ -98,7 +98,7 @@ import urllib.request
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog, scrolledtext
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 
 def get_script_dir() -> str:
@@ -1398,8 +1398,13 @@ def parse_probe_json(text: str) -> List[dict]:
             packets = int(st.get("nb_read_packets", 0))
         except (TypeError, ValueError):
             packets = 0
+        try:
+            pid: Optional[int] = int(str(st.get("id", "")), 0)   # TSのPID("0x100" の形で出る)。無ければ None
+        except ValueError:
+            pid = None
         result.append({
             "index": index,
+            "pid": pid,
             "codec": str(st.get("codec_name", "")),
             "type": str(st.get("codec_type", "")),
             "packets": packets,
@@ -1498,7 +1503,7 @@ def probe_streams(path: str, timeout: float = 1800.0) -> Tuple[Optional[List[dic
     if not ffprobe:
         return None, "ffprobe が見つかりません"
     cmd = [ffprobe, "-v", "error"] + WIDE_PROBE_ARGS + ["-count_packets", "-show_entries",
-           "stream=index,codec_type,codec_name,nb_read_packets,field_order,avg_frame_rate,"
+           "stream=index,id,codec_type,codec_name,nb_read_packets,field_order,avg_frame_rate,"
            "width,height,channels,sample_rate:format=start_time", "-of", "json", path]
     creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     try:
@@ -1542,6 +1547,41 @@ def _fmt_hms(seconds: float) -> str:
     return f"{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}"
 
 
+# 映像が2本以上あるとき、いちばん多い映像のこの割合に満たない映像は「中身がほとんど無い」とみなして使わない
+VIDEO_MINOR_RATIO = 0.1
+
+
+def pick_main_video(streams: List[dict]) -> Tuple[Optional[int], List[int], Set[int]]:
+    """
+    映像が2本以上入っている録画(本チャンネルとサブチャンネルの映像が、同じファイルに並んで入っている形)で、
+    本編の映像を選ぶ。戻り値: (本編の映像の番号 v:N, 使わない映像の番号, 使わない映像と組になっているストリームの index)
+    ・パケットがいちばん多い映像を本編とする。ほかの映像が、その1割に満たないときだけ、選び分ける。
+      どちらにも中身があるとき(同時に2つの番組が入っているとき)は、選ばない(=これまでどおり、全部入れる)。
+    ・音声と字幕は、PIDの上の桁(0x1xx / 0x2xx)が、使わない映像と同じで、本編の映像とは違うものを、
+      「使わない映像の組」とみなす。PIDが分からないとき・桁で分けられないときは、音声と字幕は選び分けない。
+    選び分けないときは (None, [], set())。
+    """
+    videos = [st for st in streams if st["type"] == "video" and st.get("width")]
+    if len(videos) < 2:
+        return None, [], set()
+    best = max(range(len(videos)), key=lambda k: videos[k]["packets"])
+    top = videos[best]["packets"]
+    minor = [k for k in range(len(videos)) if k != best and videos[k]["packets"] < top * VIDEO_MINOR_RATIO]
+    if top <= 0 or len(minor) != len(videos) - 1:
+        return None, [], set()
+
+    def group(st: dict) -> Optional[int]:
+        return st["pid"] >> 8 if isinstance(st.get("pid"), int) else None
+
+    main_group = group(videos[best])
+    minor_groups = {group(videos[k]) for k in minor}
+    partners: Set[int] = set()
+    if main_group is not None and None not in minor_groups and main_group not in minor_groups:
+        partners = {st["index"] for st in streams
+                    if st["type"] in ("audio", "subtitle") and group(st) in minor_groups}
+    return best, minor, partners
+
+
 def resolve_auto_options(
     options: Dict[str, object], streams: List[dict], channel_name: str = ""
 ) -> Tuple[Dict[str, object], List[str]]:
@@ -1557,7 +1597,28 @@ def resolve_auto_options(
     audio = [st for st in streams if st["type"] == "audio"]
     subs = [st for st in streams if st["type"] == "subtitle"]
 
+    # 映像が2本以上あるとき(本チャンネルとサブチャンネルの映像が並んで入っている録画)は、本編の映像と、
+    # その組の音声・字幕だけを使う。全部入れると、中身のほとんど無い映像が1本目になり、再生しても止まって見える
+    all_videos = [st for st in streams if st["type"] == "video" and st.get("width")]
+    main_video, minor_videos, other_set = pick_main_video(streams)
+    if main_video is not None:
+        o["video_ordinal"] = main_video
+        detail = ", ".join(
+            f"v:{k}={st.get('width')}x{st.get('height')} パケット{st['packets']}個" for k, st in enumerate(all_videos))
+        notes.append(f"映像 {len(all_videos)}本 ({detail})")
+        notes.append(f"→ 本編は v:{main_video} です。中身のほとんど無い映像"
+                     f"({', '.join(f'v:{k}' for k in minor_videos)})と、その組の音声・字幕は使いません")
+    elif len(all_videos) >= 2:
+        detail = ", ".join(
+            f"v:{k}={st.get('width')}x{st.get('height')} パケット{st['packets']}個" for k, st in enumerate(all_videos))
+        notes.append(f"映像 {len(all_videos)}本 ({detail})。どれにも中身があるため、選び分けずに全部入れます")
+
+    def _other_set(st: dict) -> bool:
+        return st["index"] in other_set
+
     def _audio_usable(st: dict) -> bool:
+        if _other_set(st):
+            return False
         # パケットが無い、またはffmpegがチャンネル数/サンプルレートを判定できなかった(0ch)音声は、
         # 実体のない空トラック。コピーしようとすると "sample rate not set" で書き出しに失敗する
         if st["packets"] <= 0:
@@ -1567,12 +1628,19 @@ def resolve_auto_options(
     live_audio = [k for k, st in enumerate(audio) if _audio_usable(st)]
     if audio and not live_audio:
         # 判定が全滅したときは、ffprobeの出力形式の違いなどが疑わしいので、パケットの有無だけで判断する
+        live_audio = [k for k, st in enumerate(audio) if st["packets"] > 0 and not _other_set(st)]
+    if audio and not live_audio and other_set:
+        # 本編の組に音声が1本も無い(組の見分けが外れている)ときは、音声を落とさない
         live_audio = [k for k, st in enumerate(audio) if st["packets"] > 0]
     if audio:
         detail = ", ".join(
-            f"a:{k}={st['packets']}" + ("" if k in live_audio else "(空)") for k, st in enumerate(audio)
+            f"a:{k}={st['packets']}"
+            + ("" if k in live_audio else ("(別の映像の組)" if _other_set(st) else "(空)"))
+            for k, st in enumerate(audio)
         )
         notes.append(f"音声 {len(audio)}本 ({detail})")
+        if live_audio and main_video is not None and "audio_ordinals" not in o and o["audio_tracks"] != "first":
+            o["audio_ordinals"] = list(live_audio)   # 映像を選ぶときは、音声も番号で選ぶ(-map 0 で全部入れない)
         if live_audio and (len(live_audio) != len(audio) or o["audio_tracks"] == "first"):
             if o["audio_tracks"] == "first":
                 live_audio = live_audio[:1]
@@ -1580,7 +1648,8 @@ def resolve_auto_options(
             if o["audio_tracks"] == "first":
                 notes.append("→ 音声は1本目だけを使います")
             elif len(live_audio) != len(audio):
-                notes.append("→ 実体のない(パケットが無い・0chの)音声トラックは使いません")
+                if any(st["packets"] <= 0 or not _audio_usable(st) for st in audio if not _other_set(st)):
+                    notes.append("→ 実体のない(パケットが無い・0chの)音声トラックは使いません")
 
     non_aac = [k for k, st in enumerate(audio) if k in live_audio and st.get("codec") not in ("aac", "aac_latm")]
     if non_aac:
@@ -1619,7 +1688,10 @@ def resolve_auto_options(
 
     # 映像より早く途切れる音声(2番組が地続きの録画で、後半に解説放送が無い等)は、
     # エンコードと同時に入れると失敗するので、最後に元のm2tsから合体する
-    video_st = next((st for st in streams if st["type"] == "video"), None)
+    if main_video is not None:
+        video_st = all_videos[main_video]
+    else:
+        video_st = next((st for st in streams if st["type"] == "video"), None)
     video_end = video_st.get("last_time") if video_st else None
 
     def _ends_early(st: dict) -> Optional[float]:
@@ -1659,10 +1731,11 @@ def resolve_auto_options(
 
     sub_early_note = ""
     if o["subs"]:
-        live_subs = [k for k, st in enumerate(subs) if st["packets"] >= SUBTITLE_MIN_PACKETS]
+        live_subs = [k for k, st in enumerate(subs) if st["packets"] >= SUBTITLE_MIN_PACKETS and not _other_set(st)]
         if subs:
             detail = ", ".join(
                 f"s:{k}={st['codec']} パケット{st['packets']}個"
+                + ("・別の映像の組" if _other_set(st) else "")
                 + ("" if st["in_program"] else "・番組情報に宣言なし")
                 for k, st in enumerate(subs)
             )
@@ -1700,7 +1773,7 @@ def resolve_auto_options(
             notes.append("→ 中身のある字幕が無いため、字幕は入れません(空トラック対策)")
 
     if auto_select:
-        video = next((st for st in streams if st["type"] == "video"), None)
+        video = video_st
         fps = float(video["fps"]) if video else 0.0
         field_order = str(video["field_order"]) if video else ""
         interlaced = field_order in ("tt", "bb", "tb", "bt")
@@ -2492,6 +2565,8 @@ def normalize_encode_options(options: Optional[Dict[str, object]]) -> Dict[str, 
     for key in ("audio_ordinals", "sub_ordinals", "audio_post_ordinals", "audio_non_aac"):
         if options and isinstance(options.get(key), list):
             merged[key] = list(options[key])
+    if options and isinstance(options.get("video_ordinal"), int) and not isinstance(options.get("video_ordinal"), bool):
+        merged["video_ordinal"] = int(options["video_ordinal"])   # 映像が2本以上あるときに使う映像(v:N)
     if options and isinstance(options.get("post_ts_offset"), (int, float)):
         merged["post_ts_offset"] = float(options["post_ts_offset"])
     if options and options.get("wide_probe"):
@@ -2624,13 +2699,15 @@ def build_ffmpeg_command(options: Optional[Dict[str, object]], input_expr: str =
     elif o.get("wide_probe"):
         parts += WIDE_PROBE_ARGS
     parts += ["-i", input_expr, "-fflags", "+discardcorrupt"]
+    # 映像が2本以上ある録画では、自動判定が選んだ本編の映像だけを入れる(ふつうは 0:v=映像すべて)
+    v_map = f"0:v:{o['video_ordinal']}" if "video_ordinal" in o else "0:v"
 
     if o["audio"] == "mono":
         parts += ["-filter_complex", "channelsplit[FL][FR]",
-                  "-map", "0:v", "-map", "[FL]", "-map", "[FR]", "-map", "0:a"]
-    elif "audio_ordinals" in o or "sub_ordinals" in o:
+                  "-map", v_map, "-map", "[FL]", "-map", "[FR]", "-map", "0:a"]
+    elif "audio_ordinals" in o or "sub_ordinals" in o or "video_ordinal" in o:
         # ffprobeの判定結果にもとづき、中身のあるトラックだけを明示的に選ぶ
-        parts += ["-map", "0:v"]
+        parts += ["-map", v_map]
         if "audio_ordinals" in o:
             for k in o["audio_ordinals"]:
                 parts += ["-map", f"0:a:{k}"]
@@ -2641,7 +2718,7 @@ def build_ffmpeg_command(options: Optional[Dict[str, object]], input_expr: str =
                 parts += ["-map", f"0:s:{k}"]
             parts += ["-c", "copy"]
     elif o["audio_tracks"] == "first":
-        parts += ["-map", "0:a:0", "-map", "0:v"]
+        parts += ["-map", "0:a:0", "-map", v_map]
         if inline_subs:
             parts += ["-map", "0:s", "-c", "copy"]
     elif inline_subs:
@@ -3282,7 +3359,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.11.24.1"
+APP_VERSION = "2026.11.30.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -9278,7 +9355,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------
     # ノイズ検査(ソフト/CUDAデコードのフレーム比較)
     # ------------------------------------------------------------------
-    def _run_noise_inspection(self, m2ts_path: str) -> Tuple[Optional[dict], str]:
+    def _run_noise_inspection(self, m2ts_path: str, video_ordinal: int = 0) -> Tuple[Optional[dict], str]:
         """
         元のm2tsを、ソフトウェアデコードとCUDAデコードの両方で全フレーム復号し、
         フレームごとのハッシュを比べる。戻り値は (比較結果, 実施できなかった理由)。
@@ -9305,7 +9382,7 @@ class App(tk.Tk):
                 if use_hw:
                     cmd += ["-hwaccel", "cuda"]
                 cmd += [
-                    "-i", m2ts_path, "-map", "0:v:0", "-an", "-sn",
+                    "-i", m2ts_path, "-map", f"0:v:{video_ordinal}", "-an", "-sn",   # エンコードに使った映像を調べる
                     "-vf", "format=yuv420p", "-f", "framemd5", out_path,
                 ]
                 self.encode_queue.put(("log", f"[ノイズ検査] {label}で全フレームを復号中: {os.path.basename(m2ts_path)}"))
@@ -9371,7 +9448,7 @@ class App(tk.Tk):
         if self.noise_check_var.get():
             data["noise_state"] = "pending"
             self.encode_queue.put(("rowstatus", iid, "ノイズ検査中"))
-            result, reason = self._run_noise_inspection(m2ts_path)
+            result, reason = self._run_noise_inspection(m2ts_path, int(data.get("video_ordinal", 0) or 0))
             if self.stop_requested:
                 data["noise_state"] = "interrupted"
                 self.encode_queue.put(("log", "[ノイズ検査] 中断されました(元ファイルは削除対象になりません)"))
@@ -11102,6 +11179,8 @@ class App(tk.Tk):
                     )
                     for note in notes:
                         self.encode_queue.put(("log", f"[自動判定] {note}"))
+                    if iid in self.row_data:   # ノイズ検査が、同じ映像を調べられるように覚えておく
+                        self.row_data[iid]["video_ordinal"] = int(options.get("video_ordinal", 0) or 0)
             if self.row_data.get(iid, {}).get("cuda_low_threads") and not self.row_data.get(iid, {}).get("cpu_decode"):
                 options = dict(options)
                 options["cuda_low_threads"] = True
