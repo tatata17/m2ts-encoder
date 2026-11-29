@@ -370,7 +370,16 @@ def normalize_name(name: str) -> str:
     - 空白の有無による差異を無視(バッチがスペースの代わりに使う
       アンダースコアも同様に無視する)
     - 大文字小文字を無視
+    - 全角と半角の違い(！と ! など)を無視
+    - 放送の記号の書き方の違いを無視(🈑 と [字]、🈀 と [ほか] など。同じ番組でも、録画機から取りこんだ
+      ファイル名は記号1文字、番組情報から作った名前は [字] の形になる)
+    - 長音「ー」と、よく似た横棒(― — ‐ − など)の違いを無視(放送の文字を変換するときに入れかわることがある)
     """
+    # 全角英数・記号を半角に、囲み文字(🈑 など)を中の文字にそろえる。[ ] は、そのあとで取り除く
+    name = unicodedata.normalize("NFKC", name)
+    name = re.sub(r"[\[\]]", "", name)
+    name = re.sub(r"[\u2010-\u2015\u2212\u2500\u2501\-]", "ー", name)   # 横棒のなかまは、すべて長音に
+    name = re.sub(r"[\u301c\u3030]", "~", name)                              # 波ダッシュ(〜)は ~ に(～ は NFKC で ~ になる)
     # (禁止文字の代わりに使う全角文字 ＼／：＊？”＜＞｜ も、半角と同様に除去して照合する)
     name = re.sub(r'[\\`/:：;*＊?？$<＜>＞|｜"＼／”“＂]', "", name)
     name = re.sub(r"[\s_]+", "", name)
@@ -3359,7 +3368,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.11.30.1"
+APP_VERSION = "2026.11.30.2"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5

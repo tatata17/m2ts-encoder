@@ -138,5 +138,45 @@ class Scanning(Case):
         self.assertFalse(m.is_source_converted(self.dir, "録画 その1.m2ts", title, "20261114"))   # 別の日の回
 
 
+class NameMatching(Case):
+    """変換済みの判定に使う、名前の照合(同じ番組なのに、書き方の違いで別ものに見えないこと)"""
+
+    def same(self, converted_file, program, date="20261107"):
+        keys = [m.normalize_name(converted_file), m.normalize_name(m.strip_trailing_date(converted_file))]
+        return m.is_converted_match(m.build_match_candidates("rec.ts", program), keys) \
+            and not m.is_other_date_file(converted_file, date)
+
+    def test_broadcast_marks_and_bracket_tags_are_the_same(self):
+        """放送の記号(1文字)と、[字] の形は、同じものとして照合する"""
+        self.assertTrue(self.same("うさぎの旅　【ふしぎ島の朝だよ】🈀🈓🈖🈑,20261107",
+                                  "うさぎの旅　【ふしぎ島の朝だよ】[ほか][デ][解][字]"))
+        self.assertTrue(self.same("うさぎの旅 #3[二][字],20261107", "うさぎの旅 #3🈔🈑"))
+
+    def test_long_vowel_mark_and_similar_dashes_are_the_same(self):
+        for dash in "―—‐−－-":
+            with self.subTest(dash=dash):
+                self.assertTrue(self.same("ねこ日和 スーパーゴージャス編,20261107",
+                                          f"ねこ日和 ス{dash}パ{dash}ゴ{dash}ジャス編"))
+
+    def test_fullwidth_and_halfwidth_are_the_same(self):
+        self.assertTrue(self.same("くま物語!「ABC BOYZ登場!圧巻の123」,20261107",
+                                  "くま物語！「ＡＢＣ　ＢＯＹＺ登場！圧巻の１２３」"))
+        self.assertTrue(self.same("くま物語～春～,20261107", "くま物語〜春〜"))
+
+    def test_different_titles_are_still_different(self):
+        self.assertFalse(self.same("うさぎの旅 #3[字],20261107", "うさぎの旅 #4[字]"))
+        self.assertFalse(self.same("うさぎの旅 #1[字],20261107", "うさぎの旅 #10[字]"))   # 話数の途中で切らない
+        self.assertFalse(self.same("うさぎの旅 #3[字],20261107", "ねこ日和 #3[字]"))
+        self.assertFalse(self.same("うさぎの旅 #3[字],20261031", "うさぎの旅 #3[字]"))     # 別の日の回
+
+    def test_scan_marks_awkwardly_named_recording_as_converted(self):
+        self.write("うさぎの旅　【ふしぎ島の朝だよ】🈀🈑,20261107.ts")
+        self.write("うさぎの旅　【ふしぎ島の朝だよ】[ほか][字],20261107.mkv", b"v" * 100)
+        self.patch("get_sort_root", lambda: os.path.join(self.dir, "仕分け"))
+        self.assertTrue(m.is_source_converted(self.dir, "うさぎの旅　【ふしぎ島の朝だよ】🈀🈑,20261107.ts",
+                                              "うさぎの旅　【ふしぎ島の朝だよ】[ほか][字]", "20261107"))
+        self.assertTrue(m.is_source_converted(self.dir, "うさぎの旅　【ふしぎ島の朝だよ】🈀🈑,20261107.ts", None, "20261107"))
+
+
 if __name__ == "__main__":
     unittest.main()
