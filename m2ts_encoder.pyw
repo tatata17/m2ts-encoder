@@ -3370,7 +3370,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.11.30.4"
+APP_VERSION = "2026.11.30.5"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -6081,8 +6081,8 @@ class EnvSetupWindow(tk.Toplevel):
 #     確かめてから置く。置きかえる前のファイルは「名前.py.bak」として残す(.bak は読みこまれない)。
 #   ・インターネットに出るのは、使う人がこの画面を開いたとき・ボタンを押したときだけ。
 # ----------------------------------------------------------------------
-PLUGIN_REPO_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder-pulgin/main/"
-PLUGIN_REPO_COMMIT_API = "https://api.github.com/repos/tatata17/m2ts-encoder-pulgin/commits/main"
+PLUGIN_REPO_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder-plugin/main/"
+PLUGIN_REPO_COMMIT_API = "https://api.github.com/repos/tatata17/m2ts-encoder-plugin/commits/main"
 PLUGIN_MANIFEST_NAME = "plugins.json"
 PLUGIN_MAX_BYTES = 2 * 1024 * 1024
 # 以前は、この機能そのものをプラグインとして配っていた。本体に入ったので、残っていても読みこまない(同じ項目が2つ出るのを防ぐ)
