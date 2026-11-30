@@ -229,7 +229,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
   <p>m2ts エンコーダーに、手元で拡張機能を足すためのしくみです。このページは、プラグインを置く人・作る人向けの説明です。ふだんの使い方は、<a href="./">使い方ガイド</a>をご覧ください。</p>
   <ul class="feat">
     <li>本体とは別のファイルなので、本体を更新しても消えません</li>
-    <li>「ツール」メニューに項目を足せます</li>
+    <li>メニュー「ツール」→「プラグイン」の中に、項目を足せます</li>
     <li>スキャンの対象にする拡張子を足せます</li>
     <li>番組情報や、エンコード後の名前を決められます</li>
   </ul>
@@ -283,7 +283,7 @@ def register(host):
   <p>起動しなおすと、次の3つが起きます。</p>
   <ul>
     <li>ログの欄に「[sample] プラグインを読み込みました」と出ます。</li>
-    <li>「ツール」メニューの一番下に「サンプルプラグインの挨拶」が増えます。選ぶと、ログの欄に「[sample] こんにちは」と出ます。</li>
+    <li>メニュー「ツール」の一番下に「プラグイン」が増え、その中に「サンプルプラグインの挨拶」が入ります。選ぶと、ログの欄に「[sample] こんにちは」と出ます。</li>
     <li>検索対象の <code>.rpls</code> の右に、<code>.sample</code> のチェックボックスが増えます。対象フォルダに <code>.sample</code> で終わるファイルがあれば、番組名「サンプル番組」の行として一覧に出ます。</li>
   </ul>
 </section>
@@ -298,14 +298,14 @@ def register(host):
     <tr><td><code>host.settings</code></td><td>本体と共有の設定(dict)です。自分用の値は、ほかと重ならないキーの名前で入れます。</td></tr>
     <tr><td><code>host.save_settings()</code></td><td>設定をファイルに保存します。</td></tr>
     <tr><td><code>host.log(msg)</code></td><td>ログの欄に1行出します。どのスレッドから呼んでもかまいません。</td></tr>
-    <tr><td><code>host.add_tool_menu_item(label, command)</code></td><td>「ツール」メニューに項目を足します。</td></tr>
+    <tr><td><code>host.add_tool_menu_item(label, command)</code></td><td>メニュー「ツール」→「プラグイン」の中に、項目を足します。</td></tr>
     <tr><td><code>host.register_scan_extension(ext, default=True)</code></td><td>スキャンの対象にする拡張子を足します。</td></tr>
     <tr><td><code>host.register_program_info_provider(fn)</code></td><td>番組情報を返す関数を登録します。</td></tr>
     <tr><td><code>host.register_output_name_fallback(fn)</code></td><td>エンコード後の名前を決める関数を登録します。</td></tr>
   </table></div>
 
   <h3>メニューの項目を足す</h3>
-  <p><code>host.add_tool_menu_item(label, command)</code> は、「ツール」メニューの一番下に項目を足します。<code>command</code> には、引数なしで呼べるものを渡します。</p>
+  <p><code>host.add_tool_menu_item(label, command)</code> は、メニュー「ツール」→「プラグイン」の中に項目を足します(「プラグイン」は、最初の項目が足されたときにできます。どのプラグインの項目も、ここにまとまります)。<code>command</code> には、引数なしで呼べるものを渡します。</p>
   <p>項目を選んだときにプラグインの中でエラーになっても、アプリは止まりません。エラーの内容が、ログの欄に出ます。</p>
 
   <h3>スキャンする拡張子を足す</h3>

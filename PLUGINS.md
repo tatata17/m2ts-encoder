@@ -38,7 +38,7 @@ def register(host):           # 起動時に1回呼ばれます
 | `host.settings` | 本体と共有の設定(dict)。自分用の値は、ほかと重ならないキー名で入れます |
 | `host.save_settings()` | 設定をファイルに保存します |
 | `host.log(msg)` | 本体のログ欄に1行出します(どのスレッドから呼んでもかまいません) |
-| `host.add_tool_menu_item(label, command)` | 「ツール」メニューに項目を足します。`command` は引数なしで呼べるもの |
+| `host.add_tool_menu_item(label, command)` | 「ツール」→「プラグイン」の中に項目を足します(どのプラグインの項目も、ここにまとまります)。`command` は引数なしで呼べるもの |
 | `host.register_scan_extension(ext, default=True)` | スキャンの対象にする拡張子を足し、検索対象の並びにチェックボックスを出します |
 | `host.register_program_info_provider(fn)` | 番組情報を返す関数を登録します |
 | `host.register_output_name_fallback(fn)` | エンコード後の出力名を決める関数を登録します |

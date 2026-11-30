@@ -3077,6 +3077,7 @@ MENU_TIPS = {
     "作品ごとに仕分け": "仕分け済みの放送局フォルダの中を、作品名のフォルダに分けます。実行前に一覧で確認でき、直前の1回は元に戻せます。",
     "再起動": "アプリを起動しなおします。プラグインを入れかえたあとの読み直しなどに使います。エンコードやスキャンの途中は、再起動できません。",
     "環境セットアップ": "このアプリが使う外部のツール(Python、rplsinfo、ffmpeg、ffprobe、VLC)がそろっているかを調べます。ffmpeg と ffprobe は、ここからダウンロードして、アプリと同じフォルダに置けます(インターネットへの接続が必要です)。",
+    "プラグイン": "入れてあるプラグインが足した機能です。プラグインを増やしても、「ツール」メニューが長くならないように、ここにまとめています。",
     "プラグインフォルダを開く": "手元で足す拡張機能(プラグイン)を置くフォルダを開きます。ここに置いた .py は、次に起動したときに読み込まれます。本体を更新しても消えません。中身の分かるものだけを置いてください。",
     "動画ファイルの変換・取り出し": "mp4/mkvなどの動画を、MP4かMKVに作り直します(字幕・音声はコピー、映像はコピーかH.264/H.265)。映像・音声・字幕だけを取り出して保存することもできます。元のファイルは変更しません。",
     "縦横比を直す": "変換済みのmkv/mp4の表示の縦横比(4:3 / 16:9)だけを、再エンコードなしで書き換えます。",
@@ -3368,7 +3369,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.11.30.2"
+APP_VERSION = "2026.11.30.3"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -7564,6 +7565,9 @@ def get_plugins_dir() -> str:
     return path
 
 
+PLUGIN_MENU_LABEL = "プラグイン"   # 「ツール」の中の、プラグインが足した項目をまとめる場所
+
+
 class PluginHost:
     """プラグインの register(host) に渡すオブジェクト。プラグインは、これを通して本体に機能を足す。"""
 
@@ -7590,8 +7594,21 @@ class PluginHost:
         self.app._log_threadsafe(str(msg))
 
     # ---- メニュー
+    def _plugin_menu(self):
+        """
+        プラグインが足す項目の置き場所(「ツール」→「プラグイン」)。最初の項目が足されるときに作る。
+        プラグインが増えても、「ツール」メニューそのものが長くならないように、1つにまとめる。
+        """
+        app = self.app
+        menu = getattr(app, "plugin_menu", None)
+        if menu is None:
+            menu = tk.Menu(app.tool_menu, tearoff=0)
+            app.tool_menu.add_cascade(label=PLUGIN_MENU_LABEL, menu=menu)
+            app.plugin_menu = menu
+        return menu
+
     def add_tool_menu_item(self, label: str, command) -> None:
-        """「ツール」メニューに項目を足す。command は引数なしで呼べるもの"""
+        """「ツール」→「プラグイン」の中に項目を足す。command は引数なしで呼べるもの"""
         if not callable(command):
             raise TypeError("add_tool_menu_item: command は呼び出せるものにしてください")
         owner, label = self._owner, str(label)
@@ -7601,7 +7618,7 @@ class PluginHost:
                 command()
             except Exception as e:  # プラグインの中の失敗で、本体を止めない
                 self.log(f"[プラグイン] {owner}: 「{label}」でエラーになりました: {type(e).__name__}: {e}")
-        self.app.tool_menu.add_command(label=label, command=run)
+        self._plugin_menu().add_command(label=label, command=run)
         self._menu_items.append((owner, label))
 
     # ---- スキャン
@@ -7665,12 +7682,20 @@ class PluginHost:
         self._scan_extensions = [e for e in self._scan_extensions if e["owner"] != owner]
         self._info_providers = [x for x in self._info_providers if x[0] != owner]
         self._output_name_fallbacks = [x for x in self._output_name_fallbacks if x[0] != owner]
+        menu = getattr(self.app, "plugin_menu", None)
         for item_owner, label in [m for m in self._menu_items if m[0] == owner]:
             try:
-                self.app.tool_menu.delete(self.app.tool_menu.index(label))
+                menu.delete(menu.index(label))
             except Exception:
                 pass
         self._menu_items = [m for m in self._menu_items if m[0] != owner]
+        if menu is not None and not self._menu_items:
+            try:   # 項目が1つも無くなったら、空の「プラグイン」を残さない
+                self.app.tool_menu.delete(self.app.tool_menu.index(PLUGIN_MENU_LABEL))
+                menu.destroy()
+            except Exception:
+                pass
+            self.app.plugin_menu = None
 
     def _all_scan_extensions(self) -> Tuple[str, ...]:
         return tuple(e["ext"] for e in self._scan_extensions)
