@@ -3078,6 +3078,7 @@ MENU_TIPS = {
     "再起動": "アプリを起動しなおします。プラグインを入れかえたあとの読み直しなどに使います。エンコードやスキャンの途中は、再起動できません。",
     "環境セットアップ": "このアプリが使う外部のツール(Python、rplsinfo、ffmpeg、ffprobe、VLC)がそろっているかを調べます。ffmpeg と ffprobe は、ここからダウンロードして、アプリと同じフォルダに置けます(インターネットへの接続が必要です)。",
     "プラグイン": "入れてあるプラグインが足した機能です。プラグインを増やしても、「ツール」メニューが長くならないように、ここにまとめています。",
+    "プラグインを更新": "プラグインの置き場所にある一覧と、いま入っているプラグインを見くらべて、新しい版をダウンロードして置きかえます。まだ入れていないプラグインを、ここから入れることもできます(インターネットへの接続が必要です)。",
     "プラグインフォルダを開く": "手元で足す拡張機能(プラグイン)を置くフォルダを開きます。ここに置いた .py は、次に起動したときに読み込まれます。本体を更新しても消えません。中身の分かるものだけを置いてください。",
     "動画ファイルの変換・取り出し": "mp4/mkvなどの動画を、MP4かMKVに作り直します(字幕・音声はコピー、映像はコピーかH.264/H.265)。映像・音声・字幕だけを取り出して保存することもできます。元のファイルは変更しません。",
     "縦横比を直す": "変換済みのmkv/mp4の表示の縦横比(4:3 / 16:9)だけを、再エンコードなしで書き換えます。",
@@ -3369,7 +3370,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.11.30.3"
+APP_VERSION = "2026.11.30.4"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -6071,6 +6072,349 @@ class EnvSetupWindow(tk.Toplevel):
         self.destroy()
 
 
+# ----------------------------------------------------------------------
+# プラグインの更新(「ツール」→「プラグインを更新...」)
+#   プラグインの置き場所(GitHub)にある一覧(plugins.json)と、手元の plugins フォルダを見くらべて、
+#   新しい版をダウンロードして置きかえる。まだ入れていないプラグインを入れることもできる。
+#   ・一覧に載っているファイルだけを扱う(載っていないファイルには、さわらない)。
+#   ・ダウンロードしたものは、一覧の SHA-256 と合うこと・Python として読めること・プラグインの形であることを
+#     確かめてから置く。置きかえる前のファイルは「名前.py.bak」として残す(.bak は読みこまれない)。
+#   ・インターネットに出るのは、使う人がこの画面を開いたとき・ボタンを押したときだけ。
+# ----------------------------------------------------------------------
+PLUGIN_REPO_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder-pulgin/main/"
+PLUGIN_REPO_COMMIT_API = "https://api.github.com/repos/tatata17/m2ts-encoder-pulgin/commits/main"
+PLUGIN_MANIFEST_NAME = "plugins.json"
+PLUGIN_MAX_BYTES = 2 * 1024 * 1024
+# 以前は、この機能そのものをプラグインとして配っていた。本体に入ったので、残っていても読みこまない(同じ項目が2つ出るのを防ぐ)
+PLUGIN_SUPERSEDED_FILES = ("plugin_updater.py",)
+_PLUGIN_FILE_NAME_RE = re.compile(r"[A-Za-z0-9_\-]+\.py")          # 一覧に書けるファイル名(フォルダは含められない)
+_PLUGIN_VERSION_LINE_RE = re.compile(r'^PLUGIN_VERSION\s*=\s*["\']([0-9][0-9.]*)["\']', re.MULTILINE)
+PLUGIN_STATE_TEXT = {"missing": "入っていません", "same": "最新です", "update": "新しい版があります",
+                     "differs": "手元のファイルが、置き場所のものと違います"}
+
+
+class PluginUpdateError(Exception):
+    """プラグインを更新できなかったときの理由(そのまま使う人に見せる文)"""
+
+
+def resolve_plugin_repo_base() -> str:
+    """プラグインの取得元。本体の更新と同じく、main の最新コミットに固定する(公開した直後の、一覧と中身の食い違いを避ける)"""
+    try:
+        sha = str(json.loads(_http_get(PLUGIN_REPO_COMMIT_API, timeout=8.0).decode("utf-8")).get("sha", ""))
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            return PLUGIN_REPO_BASE_URL.replace("/main/", f"/{sha}/")
+    except Exception:
+        pass
+    return PLUGIN_REPO_BASE_URL
+
+
+def parse_plugin_manifest(raw: bytes) -> List[dict]:
+    """plugins.json を読む。形がおかしい項目・本体に入った機能は捨てる。1つも読めなければ PluginUpdateError"""
+    try:
+        entries = json.loads(raw.decode("utf-8-sig"))["plugins"]
+    except Exception:
+        raise PluginUpdateError("プラグインの一覧を読めませんでした(形がちがいます)")
+    result = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        name, sha = str(entry.get("file", "")), str(entry.get("sha256", "")).lower()
+        if not _PLUGIN_FILE_NAME_RE.fullmatch(name) or name.lower() in PLUGIN_SUPERSEDED_FILES:
+            continue
+        if not re.fullmatch(r"[0-9a-f]{64}", sha) or not parse_version(entry.get("version", "")):
+            continue
+        result.append({"file": name, "sha256": sha, "version": str(entry["version"]).strip(),
+                       "title": str(entry.get("title") or name), "notes": str(entry.get("notes") or "")})
+    if not result:
+        raise PluginUpdateError("プラグインの一覧に、読める項目がありませんでした")
+    return result
+
+
+def fetch_plugin_manifest() -> Tuple[str, List[dict]]:
+    """置き場所の一覧を取得する。戻り値: (取得元のURLの先頭, 一覧)。プラグイン本体も、同じ取得元から取る"""
+    base = resolve_plugin_repo_base()
+    stamp = int(datetime.datetime.now().timestamp())
+    try:
+        raw = _http_get(base + PLUGIN_MANIFEST_NAME + f"?t={stamp}", timeout=20.0)
+    except Exception as e:
+        raise PluginUpdateError(f"置き場所の一覧を取得できませんでした: {type(e).__name__}: {e}")
+    return base, parse_plugin_manifest(raw)
+
+
+def plugin_installed_state(folder: str, entry: dict) -> Tuple[str, str]:
+    """
+    手元のファイルと、一覧の1項目を見くらべる。戻り値: (状態, 手元の版)
+      "missing"=入っていない / "same"=同じ中身 / "update"=新しい版がある / "differs"=中身がちがう(版は新しくない)
+    """
+    try:
+        with open(os.path.join(folder, entry["file"]), "rb") as f:
+            data = f.read()
+    except OSError:
+        return "missing", ""
+    match = _PLUGIN_VERSION_LINE_RE.search(data.decode("utf-8", errors="replace"))
+    local = match.group(1) if match else ""
+    if hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest() == entry["sha256"]:
+        return "same", local or entry["version"]
+    if parse_version(entry["version"]) > parse_version(local):
+        return "update", local
+    return "differs", local
+
+
+def check_plugin_source(data: bytes, entry: dict) -> bytes:
+    """ダウンロードした中身を確かめる。問題があれば PluginUpdateError。戻り値は、改行を LF にそろえた中身"""
+    if len(data) > PLUGIN_MAX_BYTES:
+        raise PluginUpdateError("ファイルが大きすぎます")
+    data = data.replace(b"\r\n", b"\n")
+    if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+        raise PluginUpdateError("ダウンロードしたファイルが、一覧の SHA-256 と一致しません(途中で壊れたか、置き場所が更新の途中です)。"
+                                "少し待ってから、もう一度試してください")
+    try:
+        text = data.decode("utf-8")
+        compile(text, entry["file"], "exec")
+    except (UnicodeDecodeError, SyntaxError, ValueError) as e:
+        raise PluginUpdateError(f"ダウンロードしたファイルを、Python として読めません: {e}")
+    if "PLUGIN_API_VERSION" not in text or not re.search(r"^def register\(", text, re.MULTILINE):
+        raise PluginUpdateError("ダウンロードしたファイルが、プラグインの形をしていません")
+    return data
+
+
+def install_plugin_file(folder: str, entry: dict, base: str, log=lambda s: None) -> str:
+    """1本をダウンロードして、確かめてから置きかえる。前のファイルは「名前.py.bak」に残す。置いたパスを返す"""
+    if not _PLUGIN_FILE_NAME_RE.fullmatch(entry["file"]):
+        raise PluginUpdateError("ファイル名がおかしいので、入れません")
+    url = base + entry["file"]
+    log(f"ダウンロードしています: {url}")
+    try:
+        raw = _http_get(url + f"?t={int(datetime.datetime.now().timestamp())}", timeout=60.0)
+    except Exception as e:
+        raise PluginUpdateError(f"ダウンロードできませんでした: {type(e).__name__}: {e}")
+    data = check_plugin_source(raw, entry)
+    target = os.path.join(folder, entry["file"])
+    tmp = target + ".part"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        if os.path.exists(target):
+            os.replace(target, target + ".bak")
+            log(f"前の版を残しました: {entry['file']}.bak")
+        os.replace(tmp, target)
+    except OSError as e:
+        raise PluginUpdateError(f"ファイルを置けませんでした: {e}")
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+    log(f"入れました: {entry['file']}(版 {entry['version']})")
+    return target
+
+
+class PluginUpdateWindow(tk.Toplevel):
+    """「ツール」→「プラグインを更新...」。置き場所の一覧と見くらべて、新しい版を入れる"""
+
+    def __init__(self, app: "App"):
+        super().__init__(app)
+        self.app = app
+        self.title("プラグインを更新")
+        self.geometry("980x460")
+        self.minsize(760, 340)
+        self._queue: "queue.Queue" = queue.Queue()
+        self._worker: Optional[threading.Thread] = None
+        self._stop = False
+        self._closed = False
+        self.folder = get_plugins_dir()
+        self.base_url = PLUGIN_REPO_BASE_URL
+        self.entries: List[dict] = []
+        self.states: Dict[str, str] = {}
+        self.changed = False
+        self.status_var = tk.StringVar(value="")
+        self.notes_var = tk.StringVar(value="")
+
+        ttk.Label(
+            self, padding=(10, 10, 10, 4), wraplength=940, justify="left",
+            text="プラグインの置き場所にある一覧と、いま入っているプラグインを見くらべます(インターネットへの接続が必要です)。"
+                 "新しい版は、アプリを起動しなおすと動きだします。置きかえる前のファイルは「名前.py.bak」として残ります。"
+                 "一覧に載っていないプラグインには、さわりません。",
+        ).pack(fill=tk.X)
+        mid = ttk.Frame(self, padding=(10, 4))
+        mid.pack(fill=tk.BOTH, expand=True)
+        columns = (("title", "プラグイン", 220), ("file", "ファイル", 210), ("local", "入っている版", 110),
+                   ("remote", "最新の版", 110), ("state", "状態", 280))
+        self.tree = ttk.Treeview(mid, columns=[c[0] for c in columns], show="headings", selectmode="extended")
+        for key, label, width in columns:
+            self.tree.heading(key, text=label)
+            self.tree.column(key, width=width, anchor="w")
+        self.tree.pack(fill=tk.BOTH, expand=True)
+        self.tree.tag_configure("update", background="#ffeb9c", foreground="#7f6000")
+        self.tree.tag_configure("same", foreground="#006100")
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_notes())
+        ttk.Label(self, textvariable=self.notes_var, padding=(10, 0), foreground="#444444",
+                  wraplength=940, justify="left").pack(fill=tk.X)
+
+        ops = ttk.Frame(self, padding=(10, 6))
+        ops.pack(fill=tk.X)
+        self.check_button = ttk.Button(ops, text="もう一度調べる", command=self.check)
+        self.check_button.pack(side=tk.LEFT)
+        self.all_button = ttk.Button(ops, text="新しい版をすべて入れる", command=lambda: self._install(None))
+        self.all_button.pack(side=tk.LEFT, padx=(18, 0))
+        self.selected_button = ttk.Button(ops, text="選んだものを入れる",
+                                          command=lambda: self._install(self.tree.selection()))
+        self.selected_button.pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(ops, text="プラグインフォルダを開く", command=self.app._open_plugins_folder).pack(side=tk.LEFT, padx=(18, 0))
+        ttk.Button(ops, text="閉じる", command=self._close).pack(side=tk.RIGHT)
+        ttk.Label(self, textvariable=self.status_var, padding=(10, 0, 10, 10), wraplength=940,
+                  justify="left").pack(fill=tk.X)
+
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self._update_buttons()
+        self.after(150, self._poll)
+        self.check()
+
+    def _busy(self) -> bool:
+        return self._worker is not None and self._worker.is_alive()
+
+    def _update_buttons(self):
+        busy = self._busy()
+        has_update = any(s == "update" for s in self.states.values())
+        self.check_button.state(["disabled" if busy else "!disabled"])
+        self.all_button.state(["disabled" if (busy or not has_update) else "!disabled"])
+        self.selected_button.state(["disabled" if (busy or not self.entries) else "!disabled"])
+
+    def _show_notes(self):
+        selected = self.tree.selection()
+        entry = next((e for e in self.entries if selected and e["file"] == selected[0]), None)
+        self.notes_var.set(f"{entry['title']}(版 {entry['version']}): {entry['notes']}" if entry and entry["notes"] else "")
+
+    def _log(self, line: str):
+        self.app._log_threadsafe("[プラグイン更新] " + line)
+
+    # ---- 調べる
+    def check(self):
+        if self._busy():
+            return
+        self.status_var.set("置き場所の一覧を調べています...")
+        self._worker = threading.Thread(target=self._check_worker, daemon=True)
+        self._worker.start()
+        self._update_buttons()
+
+    def _check_worker(self):
+        try:
+            self._queue.put(("entries",) + fetch_plugin_manifest())
+        except PluginUpdateError as e:
+            self._queue.put(("error", str(e)))
+        except Exception as e:  # noqa: BLE001
+            self._queue.put(("error", f"置き場所の一覧を取得できませんでした: {type(e).__name__}: {e}"))
+
+    def _show_entries(self, entries: List[dict]):
+        self.entries = entries
+        self.states = {}
+        self.tree.delete(*self.tree.get_children())
+        for entry in entries:
+            state, local = plugin_installed_state(self.folder, entry)
+            self.states[entry["file"]] = state
+            self.tree.insert("", tk.END, iid=entry["file"], tags=((state,) if state in ("update", "same") else ()),
+                             values=(entry["title"], entry["file"], local or "-", entry["version"], PLUGIN_STATE_TEXT[state]))
+        updates = sum(1 for s in self.states.values() if s == "update")
+        missing = sum(1 for s in self.states.values() if s == "missing")
+        text = f"新しい版があります: {updates} 本" if updates else "入っているプラグインは、すべて最新です"
+        if missing:
+            text += f"  /  まだ入れていないもの: {missing} 本(選んで「選んだものを入れる」で入れられます)"
+        if self.changed:
+            text += "  /  入れたものは、アプリを起動しなおすと動きだします"
+        self.status_var.set(text)
+
+    # ---- 入れる
+    def _install(self, selection):
+        if self._busy():
+            return
+        if selection is None:
+            names = [e["file"] for e in self.entries if self.states.get(e["file"]) == "update"]
+        else:
+            names = [n for n in selection if self.states.get(n) != "same"]
+        todo = [e for e in self.entries if e["file"] in names]
+        if not todo:
+            messagebox.showinfo("プラグインを更新", "入れるものがありません(選んだものは、最新です)。", parent=self)
+            return
+        lines = "\n".join(f"・{e['title']}(版 {e['version']})" for e in todo)
+        differs = [e["title"] for e in todo if self.states.get(e["file"]) == "differs"]
+        warn = ("\n\n次のものは、手元のファイルが置き場所のものと違います。入れると、手元の変更は「.bak」に移ります:\n"
+                + "\n".join("・" + t for t in differs)) if differs else ""
+        if not messagebox.askyesno(
+                "プラグインを更新",
+                f"次のプラグインを、インターネットからダウンロードして入れます。\n\n{lines}{warn}\n\nはじめますか?", parent=self):
+            return
+        self._stop = False
+        self.status_var.set("入れています...")
+        self._worker = threading.Thread(target=self._install_worker, args=(todo, self.base_url), daemon=True)
+        self._worker.start()
+        self._update_buttons()
+
+    def _install_worker(self, todo: List[dict], base: str):
+        done, failed = 0, []
+        for entry in todo:
+            if self._stop:
+                break
+            try:
+                install_plugin_file(self.folder, entry, base, log=self._log)
+                done += 1
+            except PluginUpdateError as e:
+                failed.append(f"{entry['title']}: {e}")
+                self._log(f"{entry['file']}: {e}")
+            except Exception as e:  # noqa: BLE001
+                failed.append(f"{entry['title']}: {type(e).__name__}: {e}")
+                self._log(f"{entry['file']}: {type(e).__name__}: {e}")
+        self._queue.put(("installed", done, failed))
+
+    def _request_stop(self):
+        """中止(メイン画面を閉じるときにも呼ばれる)"""
+        if self._busy():
+            self._stop = True
+
+    def _poll(self):
+        if self._closed:
+            return
+        try:
+            while True:
+                kind, *rest = self._queue.get_nowait()
+                if kind == "entries":
+                    self.base_url = rest[0]
+                    self._show_entries(rest[1])
+                elif kind == "error":
+                    self.status_var.set(rest[0])
+                    messagebox.showerror("プラグインを更新", rest[0], parent=self)
+                elif kind == "installed":
+                    done, failed = rest
+                    if done:
+                        self.changed = True
+                    self._show_entries(self.entries)
+                    if failed:
+                        messagebox.showerror("プラグインを更新", "入れられなかったものがあります。\n\n" + "\n".join(failed), parent=self)
+                    if done:
+                        self._worker = None
+                        self._offer_restart(done)
+        except queue.Empty:
+            pass
+        try:
+            if self._closed or not self.winfo_exists():
+                return
+            self._update_buttons()
+            self.after(150, self._poll)
+        except tk.TclError:
+            pass   # 起動しなおしで、画面がもう無い
+
+    def _offer_restart(self, done: int):
+        if messagebox.askyesno(
+                "プラグインを更新",
+                f"{done} 本を入れました。新しい版は、アプリを起動しなおすと動きだします。\n\nいま、起動しなおしますか?", parent=self):
+            self.app._restart_from_menu()
+
+    def _close(self):
+        self._stop = True
+        self._closed = True
+        self.destroy()
+
+
 class AspectFixWindow(tk.Toplevel):
     """
     変換済みのmkv/mp4の縦横比(表示アスペクト比)だけを、再エンコードせずに書き換える。
@@ -7848,6 +8192,10 @@ class App(tk.Tk):
             self._append_log(f"[プラグイン] プラグインフォルダを読めませんでした: {e}")
             return
         for index, name in enumerate(names):
+            if name.lower() in PLUGIN_SUPERSEDED_FILES:
+                self._append_log(f"[プラグイン] {name}: 読み込みません(この機能は本体に入りました。「ツール」→「プラグインを更新...」です。"
+                                 "このファイルは、消してかまいません)")
+                continue
             host._owner = name
             try:
                 spec = importlib.util.spec_from_file_location(f"m2ts_encoder_plugin_{index}", os.path.join(folder, name))
@@ -7874,6 +8222,18 @@ class App(tk.Tk):
                 self._append_log(f"[プラグイン] {name}: エラーのため無効にしました: {type(e).__name__}: {e}")
             finally:
                 host._owner = ""
+
+    def _open_plugin_update(self):
+        """プラグインの更新のウインドウ(開いていれば前面に出す)"""
+        win = getattr(self, "_plugin_update_win", None)
+        try:
+            if win is not None and win.winfo_exists():
+                win.lift()
+                win.focus_force()
+                return
+        except tk.TclError:
+            pass
+        self._plugin_update_win = PluginUpdateWindow(self)
 
     def _open_plugins_folder(self):
         try:
@@ -8136,6 +8496,7 @@ class App(tk.Tk):
         tool_menu.add_separator()
         tool_menu.add_command(label="環境セットアップ...", command=self._open_env_setup)
         tool_menu.add_command(label="プラグインフォルダを開く", command=self._open_plugins_folder)
+        tool_menu.add_command(label="プラグインを更新...", command=self._open_plugin_update)
         menubar.add_cascade(label="ツール", menu=tool_menu)
         # 項目の番号は、足した直後に取る(項目を増やしても、ずれないように)
         self.sort_button = MenuEntryProxy(tool_menu, sort_index)
