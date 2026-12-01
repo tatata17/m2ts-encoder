@@ -214,55 +214,119 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
   <ol>
     <li><a href="#about"><span class="tn"></span>はじめに</a></li>
     <li><a href="#what"><span class="tn">01</span>プラグインとは</a></li>
-    <li><a href="#place"><span class="tn">02</span>置きかた</a></li>
-    <li><a href="#sample"><span class="tn">03</span>最小の例</a></li>
-    <li><a href="#api"><span class="tn">04</span>host で使えるもの</a></li>
-    <li><a href="#rules"><span class="tn">05</span>読み込みの決まり</a></li>
-    <li><a href="#trouble"><span class="tn">06</span>困ったとき</a></li>
-    <li><a href="#files"><span class="tn">07</span>ファイルの場所</a></li>
+    <li><a href="#place"><span class="tn">02</span>入れかた・更新のしかた</a></li>
+    <li><a href="#list"><span class="tn">03</span>配布しているプラグイン</a></li>
+    <li><a href="#trouble"><span class="tn">04</span>困ったとき</a></li>
+    <li><a href="#files"><span class="tn">05</span>ファイルの場所</a></li>
+    <li><a href="#sample"><span class="tn">06</span>作る: 最小の例</a></li>
+    <li><a href="#api"><span class="tn">07</span>作る: host で使えるもの</a></li>
+    <li><a href="#rules"><span class="tn">08</span>作る: 読み込みの決まり</a></li>
   </ol>
 </nav>
 
 <main>
 <section class="hero" id="about">
   <h1>プラグイン</h1>
-  <p>m2ts エンコーダーに、手元で拡張機能を足すためのしくみです。このページは、プラグインを置く人・作る人向けの説明です。ふだんの使い方は、<a href="./">使い方ガイド</a>をご覧ください。</p>
+  <p>m2ts エンコーダーに、手元で拡張機能を足すためのしくみです。前半(01〜05)は、プラグインを入れて使う人向け、後半(06〜08)は、プラグインを作る人向けの説明です。ふだんの使い方は、<a href="./">使い方ガイド</a>をご覧ください。</p>
   <ul class="feat">
+    <li>PLEX 用の整形、音声の直し、録画の傷の調査などを、あとから足せます</li>
+    <li>メニュー「ツール」→「プラグインを更新...」から、入れる・更新する、ができます</li>
     <li>本体とは別のファイルなので、本体を更新しても消えません</li>
-    <li>メニュー「ツール」→「プラグイン」の中に、項目を足せます</li>
-    <li>スキャンの対象にする拡張子を足せます</li>
-    <li>番組情報や、エンコード後の名前を決められます</li>
+    <li>自分で作ることもできます(メニューの項目、スキャンする拡張子、番組情報、エンコード後の名前)</li>
   </ul>
   <div class="row">
     <a class="btn" id="dl" href="https://github.com/tatata17/m2ts-encoder/raw/main/m2ts_encoder.pyw">⬇ m2ts_encoder.pyw をダウンロード</a>
     <span class="ver" id="ver"></span>
   </div>
-  <p class="warn"><b class="lb">注意</b>プラグインは、アプリと同じ権限で動く普通のプログラムです。パソコンの中のファイルを読んだり、消したりもできます。中身の分かるものだけを置いてください。</p>
+  <p class="warn"><b class="lb">注意</b>プラグインは、アプリと同じ権限で動く普通のプログラムです。パソコンの中のファイルを読んだり、消したりもできます。中身の分かるものだけを置いてください。「プラグインを更新...」が扱うのは、置き場所の一覧に載っているプラグインだけです。</p>
 </section>
 
 <section id="what">
   <h2><span class="n">01</span>プラグインとは</h2>
   <p>プラグインは、Python で書いた小さなファイル(<code>.py</code>)です。決まったフォルダに置いておくと、アプリが起動するときに読み込んで、機能を足します。</p>
   <p>アプリ本体(<code>m2ts_encoder.pyw</code>)は、更新のたびに新しいファイルに入れ替わります。プラグインは別のフォルダにあるので、更新しても残ります。</p>
-  <p class="note"><b class="lb">ヒント</b>プラグインを1つも置いていなければ、アプリの動きは何も変わりません。プラグインを自動で入手するしくみは、ありません。</p>
+  <p>プラグインが足した機能は、メニュー「ツール」→「プラグイン」の中にまとまります(2026.11.30.3 から。それより前の版では、「ツール」の一番下に並びます)。</p>
+  <p class="note"><b class="lb">ヒント</b>プラグインを1つも置いていなければ、アプリの動きは何も変わりません。アプリが勝手にプラグインを入れることも、ありません。入れるのは、下の「入れかた」の操作をしたときだけです。</p>
   <p>プラグインは、バージョン 2026.11.19.2 から使えます。</p>
 </section>
 
 <section id="place">
-  <h2><span class="n">02</span>置きかた</h2>
+  <h2><span class="n">02</span>入れかた・更新のしかた</h2>
+  <h3>アプリから入れる(おすすめ)</h3>
+  <p>2026.11.30.4 からは、アプリの中から入れられます。下の「配布しているプラグイン」が対象です。</p>
+  <ol class="steps">
+    <li><strong>「プラグインを更新」を開く</strong>メニュー「ツール」→「プラグインを更新...」を選びます。<a href="https://github.com/tatata17/m2ts-encoder-plugin">プラグインの置き場所</a>にある一覧と、いま入っているプラグインを見くらべて、状態を出します(インターネットへの接続が必要です)。</li>
+    <li><strong>入れるものを選ぶ</strong>「入っていません」と出ている行を選んで、「選んだものを入れる」を押します。「新しい版があります」と出ているものは、「新しい版をすべて入れる」でまとめて更新できます。</li>
+    <li><strong>アプリを起動しなおす</strong>入れたあとに、起動しなおすかを聞かれます。新しいプラグインは、起動しなおすと動きだします。</li>
+  </ol>
+  <div class="table-wrap"><table>
+    <tr><th>状態</th><th>意味</th></tr>
+    <tr><td>最新です</td><td>置き場所のものと同じ中身です。何もしなくてかまいません。</td></tr>
+    <tr><td>新しい版があります</td><td>置き場所に、新しい版があります。</td></tr>
+    <tr><td>入っていません</td><td>まだ入れていないプラグインです。使いたいものだけ入れます。</td></tr>
+    <tr><td>手元のファイルが、置き場所のものと違います</td><td>手元で書きかえたか、置き場所より新しいものです。入れると、手元のファイルは「名前.py.bak」に移ります。</td></tr>
+  </table></div>
+  <p class="note"><b class="lb">補足</b>ダウンロードしたファイルは、一覧の SHA-256 と合うことを確かめてから置きます。置きかえる前のファイルは「名前.py.bak」として残ります。一覧に載っていないプラグイン(自分で作ったものなど)には、さわりません。</p>
+  <h3>手で置く</h3>
+  <p>自分で作ったプラグインや、ファイルでもらったプラグインは、手で置きます。</p>
   <ol class="steps">
     <li><strong>プラグインフォルダを開く</strong>メニュー「ツール」→「プラグインフォルダを開く」を選びます。フォルダが無ければ、アプリが作ります。</li>
     <li><strong>ファイルを置く</strong>開いたフォルダに、プラグインの <code>.py</code> を入れます。</li>
     <li><strong>アプリを起動しなおす</strong>メニュー「ファイル」→「再起動」を選びます(2026.11.19.5 から。それより前の版では、いったん閉じて開きなおします)。プラグインは、起動するときにだけ読み込まれます。読み込めると、ログの欄に「[プラグイン] ファイル名: 読み込みました」と出ます。</li>
   </ol>
   <p>外すときは、フォルダからファイルを消して(または別の場所へ移して)、アプリを起動しなおします。</p>
-  <p class="note"><b class="lb">更新のしかた</b>メニュー「ツール」→「プラグインを更新...」を開くと、<a href="https://github.com/tatata17/m2ts-encoder-plugin">プラグインの置き場所</a>にある一覧と、入っているプラグインを見くらべます。新しい版があれば、ボタンでまとめて入れられます。まだ入れていないプラグインを、ここから入れることもできます(インターネットへの接続が必要です)。置きかえる前のファイルは「名前.py.bak」として残ります。一覧に載っていないプラグインには、さわりません。</p>
   <p class="note"><b class="lb">ヒント</b>プラグインを書きかえたときも、「再起動」で読み直せます。動いているアプリの中でプラグインだけを読み直すしくみは、ありません。プラグインが足したメニューや、動かしている処理を確実に片づけるには、起動しなおすのが安全だからです。</p>
   <p class="note"><b class="lb">補足</b>フォルダは、メニューから開くのが確実です。Python の入れかたによっては、実際の場所が <code>%LOCALAPPDATA%\m2ts_encoder\plugins</code> とは別のフォルダになることがあります(Microsoft Store 版の Python は、Python 専用の場所に置きます)。Store 版から通常版の Python に入れかえたときは、通常の plugins フォルダが空なら、Store 版の側に残っているプラグインをそのまま読み込みます。通常のフォルダに <code>.py</code> を1つでも置くと、そちらが使われます。</p>
 </section>
 
+<section id="list">
+  <h2><span class="n">03</span>配布しているプラグイン</h2>
+  <p>メニュー「ツール」→「プラグインを更新...」から入れられるプラグインです。入れると、メニュー「ツール」→「プラグイン」の中に、表の左の名前の項目が増えます。</p>
+  <div class="table-wrap"><table>
+    <tr><th>メニューの項目とファイル</th><th>できること</th></tr>
+    <tr><td>PLEX用に整形する...<br><code>plex_format_plugin.py</code></td><td>変換済みの動画(mp4 / mkv / ts)を、PLEX で見やすい形に整えます。対の csv から、番組名・作品名・話数・放送日・説明を埋めこみ、音声の言語を付けます。ファイル名とフォルダ(作品名\Season 01 など)を整え、あらすじのファイル(<code>.summary</code>)も作れます。映像と音声は、エンコードしなおしません。</td></tr>
+    <tr><td>モノラル二か国語に直す...<br><code>mono_bilingual_fix_plugin.py</code></td><td>モノラル二か国語(左=主音声 / 右=副音声)を、まちがえてステレオのままエンコードしたファイルを直します。映像はそのままで、音声だけを「主音声・副音声・主/副」の3本に作りなおします。</td></tr>
+    <tr><td>縞(コーミング)を直す...<br><code>comb_fix.py</code></td><td>動いている所に横縞が出る動画(インターレースのまま・テレシネのまま)を、縞のない動画に作りなおします。逆テレシネと、インターレース解除を選べます。「自動」にすると、映像を少し調べて、どちらかを選びます。映像は、エンコードしなおします。</td></tr>
+    <tr><td>左右の音量差を直す...<br><code>audio_balance_fix_plugin.py</code></td><td>片方のチャンネルだけ音が小さい動画を、左右がそろった音声に作りなおします。左右の音量を測って、小さいほうを、音割れしない範囲で上げます。映像はそのままです。「調べるだけ」もできます。</td></tr>
+    <tr><td>音声の並びを直す...<br><code>interleave_fix_plugin.py</code></td><td>終盤へシークすると音が出ない mkv / mp4 を直します。音声が映像よりずっと手前に置かれているのが原因で、詰め直すだけで直ります(エンコードしなおしません)。</td></tr>
+    <tr><td>録画の傷を調べる...<br><code>ts_drop_check_plugin.py</code></td><td>録画したままの ts / m2ts を読んで、途中で抜け落ちた所(ドロップ)・受信エラー・スクランブルのままの部分を数え、先頭から何分何秒あたりかを出します。ファイルは読むだけで、変更しません。</td></tr>
+  </table></div>
+  <p class="note"><b class="lb">補足</b>どのプラグインも、元のファイルは消しません。新しいファイルを別の名前で作るか、同じ名前で置きかえるときは、元のファイルを「名前.old」として残します。くわしい使い方は、それぞれの画面の上の説明と、ファイルの先頭に書いてあります。</p>
+  <p class="note"><b class="lb">ヒント</b>ファイルの一覧にドラッグ&ドロップで足すには、本体のツールの画面と同じく <code>tkinterdnd2</code> が必要です(<code>pip install tkinterdnd2</code>)。無くても、「ファイルを選ぶ」から足せます。</p>
+</section>
+
+<section id="trouble">
+  <h2><span class="n">04</span>困ったとき</h2>
+  <div class="table-wrap"><table>
+    <tr><th>こんなとき</th><th>確かめること</th></tr>
+    <tr><td>ファイルを置いたのに、何も起きない</td><td>アプリを起動しなおしましたか。ファイルの名前は <code>.py</code> で終わっていますか。「プラグインフォルダを開く」で開いたフォルダに置きましたか。</td></tr>
+    <tr><td>入れたのに、メニューに項目が見当たらない</td><td>メニュー「ツール」→「プラグイン」の中を見てください(2026.11.30.3 から、プラグインの項目はここにまとまります)。入れたあとに、アプリを起動しなおしましたか。</td></tr>
+    <tr><td>「プラグインを更新」で、一覧を取得できないと出る</td><td>インターネットにつながっているかを確かめて、「もう一度調べる」を押します。</td></tr>
+    <tr><td>「SHA-256 と一致しません」と出る</td><td>置き場所が更新された直後は、反映に数分かかることがあります。少し待ってから、もう一度試してください。入っていたプラグインは、そのまま残っています。</td></tr>
+    <tr><td>新しい版にしたら、調子が悪くなった</td><td>プラグインフォルダに、1つ前の版が「名前.py.bak」として残っています。新しいファイルを消し、<code>.bak</code> の名前を元に戻して、起動しなおします。</td></tr>
+    <tr><td>「読み込みませんでした」と出る</td><td>ファイルに <code>PLUGIN_API_VERSION = 1</code> と <code>def register(host):</code> があるかを確かめます。</td></tr>
+    <tr><td>「エラーのため無効にしました」と出る</td><td>「:」のあとのエラーの内容を見て、プラグインを直します。直したら、アプリを起動しなおします。</td></tr>
+    <tr><td>足した拡張子のファイルが、一覧に出ない</td><td>検索対象の、その拡張子のチェックボックスにチェックが入っているかを確かめます。</td></tr>
+    <tr><td>アプリの調子がおかしくなった</td><td>プラグインフォルダを空にして、起動しなおします。それで直れば、プラグインが原因です。</td></tr>
+    <tr><td>本体を更新したら、プラグインが動かなくなった</td><td><code>host.app</code> から本体の中身に直接さわっていると、本体の更新で動かなくなることがあります。下の「host で使えるもの」の表にある <code>host</code> の機能だけを使うと、影響を受けにくくなります。</td></tr>
+  </table></div>
+</section>
+
+<section id="files">
+  <h2><span class="n">05</span>ファイルの場所</h2>
+  <div class="table-wrap"><table>
+    <tr><th>場所</th><th>中身</th></tr>
+    <tr><td><code>%LOCALAPPDATA%\m2ts_encoder\plugins\</code></td><td>プラグインを置くフォルダです。メニュー「ツール」→「プラグインフォルダを開く」で開けます。</td></tr>
+    <tr><td><code>%LOCALAPPDATA%\m2ts_encoder\</code> の設定(JSON)</td><td>足した拡張子のチェックの状態と、プラグインが <code>host.settings</code> に入れた値が入ります。</td></tr>
+    <tr><td>プラグインフォルダの <code>名前.py.bak</code></td><td>「プラグインを更新...」で置きかえる前の、1つ前の版です。読みこまれません。いらなければ、消してかまいません。</td></tr>
+    <tr><td><a href="https://github.com/tatata17/m2ts-encoder/blob/main/PLUGINS.md">PLUGINS.md</a></td><td>このページの要点をまとめたものです(GitHub のリポジトリ)。</td></tr>
+  </table></div>
+  <p>プラグインの実物は、本体のリポジトリではなく、<a href="https://github.com/tatata17/m2ts-encoder-plugin">プラグインの置き場所</a>(別のリポジトリ)にあります。「プラグインを更新...」は、ここから取得します。</p>
+</section>
+
 <section id="sample">
-  <h2><span class="n">03</span>最小の例</h2>
+  <h2><span class="n">06</span>作る: 最小の例</h2>
+  <p>ここから先は、プラグインを作る人向けの説明です。</p>
   <p>プラグインのファイルには、次の2つを書きます。</p>
   <div class="table-wrap"><table>
     <tr><th>書くもの</th><th>内容</th></tr>
@@ -290,7 +354,7 @@ def register(host):
 </section>
 
 <section id="api">
-  <h2><span class="n">04</span>host で使えるもの</h2>
+  <h2><span class="n">07</span>作る: host で使えるもの</h2>
   <p><code>register(host)</code> に渡される <code>host</code> から、次のものが使えます。</p>
   <div class="table-wrap"><table>
     <tr><th>名前</th><th>内容</th></tr>
@@ -341,7 +405,7 @@ def register(host):
 </section>
 
 <section id="rules">
-  <h2><span class="n">05</span>読み込みの決まり</h2>
+  <h2><span class="n">08</span>作る: 読み込みの決まり</h2>
   <ul>
     <li>プラグインフォルダの直下にある <code>.py</code> を、ファイル名の順に読み込みます。フォルダの中のフォルダは見ません。</li>
     <li>読み込むのは、アプリを起動したときだけです。最初のスキャンが始まる前に読み込みます。</li>
@@ -356,30 +420,6 @@ def register(host):
     <tr><td>読み込みませんでした(register(host) がありません)</td><td><code>register</code> という関数がありません。</td></tr>
     <tr><td>エラーのため無効にしました: …</td><td>読み込みの途中でエラーになりました。「:」のあとが、エラーの内容です。</td></tr>
   </table></div>
-</section>
-
-<section id="trouble">
-  <h2><span class="n">06</span>困ったとき</h2>
-  <div class="table-wrap"><table>
-    <tr><th>こんなとき</th><th>確かめること</th></tr>
-    <tr><td>ファイルを置いたのに、何も起きない</td><td>アプリを起動しなおしましたか。ファイルの名前は <code>.py</code> で終わっていますか。「プラグインフォルダを開く」で開いたフォルダに置きましたか。</td></tr>
-    <tr><td>「読み込みませんでした」と出る</td><td>ファイルに <code>PLUGIN_API_VERSION = 1</code> と <code>def register(host):</code> があるかを確かめます。</td></tr>
-    <tr><td>「エラーのため無効にしました」と出る</td><td>「:」のあとのエラーの内容を見て、プラグインを直します。直したら、アプリを起動しなおします。</td></tr>
-    <tr><td>足した拡張子のファイルが、一覧に出ない</td><td>検索対象の、その拡張子のチェックボックスにチェックが入っているかを確かめます。</td></tr>
-    <tr><td>アプリの調子がおかしくなった</td><td>プラグインフォルダを空にして、起動しなおします。それで直れば、プラグインが原因です。</td></tr>
-    <tr><td>本体を更新したら、プラグインが動かなくなった</td><td><code>host.app</code> から本体の中身に直接さわっていると、本体の更新で動かなくなることがあります。上の表にある <code>host</code> の機能だけを使うと、影響を受けにくくなります。</td></tr>
-  </table></div>
-</section>
-
-<section id="files">
-  <h2><span class="n">07</span>ファイルの場所</h2>
-  <div class="table-wrap"><table>
-    <tr><th>場所</th><th>中身</th></tr>
-    <tr><td><code>%LOCALAPPDATA%\m2ts_encoder\plugins\</code></td><td>プラグインを置くフォルダです。メニュー「ツール」→「プラグインフォルダを開く」で開けます。</td></tr>
-    <tr><td><code>%LOCALAPPDATA%\m2ts_encoder\</code> の設定(JSON)</td><td>足した拡張子のチェックの状態と、プラグインが <code>host.settings</code> に入れた値が入ります。</td></tr>
-    <tr><td><a href="https://github.com/tatata17/m2ts-encoder/blob/main/PLUGINS.md">PLUGINS.md</a></td><td>このページの要点をまとめたものです(GitHub のリポジトリ)。</td></tr>
-  </table></div>
-  <p>GitHub のリポジトリには、プラグインの実物は入っていません。</p>
 </section>
 
 <footer>
