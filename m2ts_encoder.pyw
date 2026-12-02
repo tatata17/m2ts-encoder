@@ -936,6 +936,12 @@ def get_program_name_with_date(rplsinfo_path: str, target_file: str) -> Optional
 
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 _TIME_RE = re.compile(r"\btime=(\d+):(\d+):(\d+(?:\.\d+)?)")
+# 入力の形式と、その始まりの時刻(録画のtsは、0秒からではなく、放送の時計の途中の値から始まる)
+_INPUT_FORMAT_RE = re.compile(r"^Input #\d+, ([\w,]+), from")
+_INPUT_START_RE = re.compile(r"Duration:.*?\bstart:\s*(-?\d+(?:\.\d+)?)")
+# 壊れたパケットの知らせには、その場所の時刻(dts。1秒=90000)が付いている
+_PACKET_CORRUPT_DTS_RE = re.compile(r"Packet corrupt \(stream = \d+, dts = (-?\d+)\)", re.IGNORECASE)
+_PES_MISMATCH_RE = re.compile(r"pes packet size mismatch", re.IGNORECASE)
 _DUP_RE = re.compile(r"\bdup=(\d+)")
 _AUDIO_BSF_ERROR_RE = re.compile(r"error applying bitstream filters to a packet", re.IGNORECASE)
 _AUDIO_GAP_CATEGORY = "音声の一部が欠けた疑い(壊れた音声パケットを飛ばした)"
@@ -1099,8 +1105,29 @@ def _periodic_times(times: List[float]) -> List[float]:
     return []
 
 
+_STREAM_END_NEAR_SECONDS = 2.0  # 壊れたパケットが、そのストリームの最後のパケットからこの秒数以内なら「ストリームの切れ目」とみなす
+
+
+def stream_end_times(streams: Optional[List[dict]]) -> List[float]:
+    """
+    probe_streams の結果から、各ストリーム(映像・音声・字幕)の最後のパケットの時刻を、録画の先頭からの秒数で返す。
+    2番組が地続きの録画では、途中で終わる音声・字幕がある(後半に解説放送が無い、など)。そういうストリームの
+    最後のパケットは切れていることが多く、ffmpegは、それを録画を読み終えたときにまとめて「壊れている」と知らせる。
+    診断で、それを本編の破損と取りちがえないために使う。
+    """
+    if not streams:
+        return []
+    starts = [st.get("container_start") for st in streams if st.get("container_start") is not None]
+    if not starts:
+        starts = [st.get("first_time") for st in streams if st.get("first_time") is not None]
+    if not starts:
+        return []
+    base = float(min(starts))
+    return [float(st["last_time"]) - base for st in streams if st.get("last_time") is not None]
+
+
 def analyze_ffmpeg_log(
-    lines: List[str], returncode: int
+    lines: List[str], returncode: int, stream_ends: Optional[List[float]] = None
 ) -> Tuple[str, List[Tuple[str, int, List[Tuple[float, str]]]]]:
     """
     ffmpegの出力ログ(1行ずつのリスト)を解析し、
@@ -1113,6 +1140,8 @@ def analyze_ffmpeg_log(
     誤検知を減らすため、次のものはノイズ/失敗として扱わない:
       - 録画の先頭(_HEAD_SECONDS)・末尾(_TAIL_SECONDS)に出るデコード系エラー
         (録画の切れ目で必ず出る副作用のため)
+      - 途中で終わる音声・字幕の、最後のパケットが壊れているという知らせ(stream_ends を渡したとき。
+        そのストリームの切れ目で出る副作用のため)
       - 一定間隔で規則的に出続けるデコード系エラー(GOP周期の副作用)
       - 録画の末尾で出る「Conversion failed」(最後まで変換できていれば内容は無事)
       - 重複フレーム(dup)の増加(ほぼ全ファイルで出るため、他に問題がある時の参考情報としてのみ記録)
@@ -1134,7 +1163,31 @@ def analyze_ffmpeg_log(
     corrupt_frame_total = 0
     last_was_corrupt_frame = False
 
+    # 壊れたパケットの場所を、進みぐあいの表示(time=)ではなく、パケット自身の時刻から求めるための控え。
+    # 進みぐあいは、ときどきしか出ない(音声・字幕を合体するときは速いので、数分ぶんに1回)。そのため、
+    # 録画の最後の切れ目で出た知らせが、「最後に出た進みぐあいの時刻」= 本編の途中のものに見えてしまう
+    input_is_ts = False
+    ts_start: Optional[float] = None
+    pending_mismatch: Optional[int] = None   # 直前の行が「PES packet size mismatch」だったときの、その記録の番号
+
+    def packet_time(text: str) -> Optional[float]:
+        match = _PACKET_CORRUPT_DTS_RE.search(text)
+        if not match or ts_start is None:
+            return None
+        t = int(match.group(1)) / 90000.0 - ts_start
+        limit = (duration_seconds if duration_seconds is not None else 0.0) + 120.0
+        if -5.0 <= t <= limit:               # 時計が1周した・別の入力の値、などのおかしな値は使わない
+            return max(0.0, t)
+        return None
+
     for line in lines:
+        format_match = _INPUT_FORMAT_RE.search(line)
+        if format_match:
+            input_is_ts = "mpegts" in format_match.group(1).split(",")
+        start_match = _INPUT_START_RE.search(line)
+        if start_match and input_is_ts:
+            ts_start = float(start_match.group(1))
+
         rep_match = _REPEATED_RE.search(line)
         if rep_match and last_was_corrupt_frame:
             corrupt_frame_total += int(rep_match.group(1))
@@ -1187,10 +1240,26 @@ def analyze_ffmpeg_log(
                 else:
                     last_was_corrupt_frame = False
 
+        boundary_hit = False
         for pattern in _BOUNDARY_OK_PATTERNS:
             if pattern.search(line):
-                add_event(current_time_seconds, "デコードエラー(本編中に発生)")
+                exact = packet_time(line)
+                bucket = events.setdefault("デコードエラー(本編中に発生)", [])
+                if exact is not None and any(abs(exact - end) <= _STREAM_END_NEAR_SECONDS for end in stream_ends or ()):
+                    # そのストリームの最後のパケット = ストリームの切れ目。1行前の知らせ(同じパケットのもの)ごと、数えない
+                    if pending_mismatch is not None and pending_mismatch < len(bucket):
+                        del bucket[pending_mismatch]
+                    pending_mismatch = None
+                    boundary_hit = True
+                    break
+                if exact is not None and pending_mismatch is not None and pending_mismatch < len(bucket):
+                    bucket[pending_mismatch] = (exact, bucket[pending_mismatch][1])   # 1行前の知らせも、同じ場所のもの
+                add_event(exact if exact is not None else current_time_seconds, "デコードエラー(本編中に発生)")
+                pending_mismatch = len(bucket) - 1 if _PES_MISMATCH_RE.search(line) else None
+                boundary_hit = True
                 break
+        if not boundary_hit:
+            pending_mismatch = None
 
     if prev_dup >= _DUP_TOTAL_THRESHOLD and "重複フレーム(dup)が急増" not in events:
         add_event(current_time_seconds, "重複フレーム(dup)の累計が多い", f"合計{prev_dup}")
@@ -1726,7 +1795,8 @@ def resolve_auto_options(
             if gap is not None:
                 post.append(k)
                 notes.append(
-                    f"音声 a:{k} は {_fmt_hms(audio[k]['last_time'])} で途切れます(映像は {_fmt_hms(video_end)} まで)"
+                    f"音声 a:{k} は {_fmt_hms(audio[k]['last_time'] - (video_first or 0.0))} で途切れます"
+                    f"(映像は {_fmt_hms(video_end - (video_first or 0.0))} まで)"
                 )
             elif video_first is not None and audio[k].get("first_time") is not None \
                     and audio[k]["first_time"] - video_first > STREAM_EARLY_END_SECONDS:
@@ -1769,8 +1839,8 @@ def resolve_auto_options(
                 o["sub_postmux"] = True
                 if early:
                     sub_early_note = (
-                        f"字幕 s:{early[0]} は {_fmt_hms(subs[early[0]]['last_time'])} で途切れます"
-                        f"(映像は {_fmt_hms(video_end)} まで)"
+                        f"字幕 s:{early[0]} は {_fmt_hms(subs[early[0]]['last_time'] - (video_start or 0.0))} で途切れます"
+                        f"(映像は {_fmt_hms(video_end - (video_start or 0.0))} まで)"
                     )
                 else:
                     sub_early_note = (
@@ -3370,7 +3440,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.11.30.5"
+APP_VERSION = "2026.12.02.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -11554,6 +11624,7 @@ class App(tk.Tk):
 
     def _run_bat_inner(self, m2ts_path: str, bat_path: str, iid: str) -> int:
         temp_bat_path: Optional[str] = None
+        self._diag_stream_ends = None      # 診断で「ストリームの切れ目」を見分けるための控え(おまかせで中身を調べたときだけ)
         self._remove_stale_outputs(m2ts_path, "前回途中で止まった出力が残っていたため")
 
         if bat_path.startswith(PRESET_PREFIX):
@@ -11569,6 +11640,7 @@ class App(tk.Tk):
                 if streams is None:
                     self.encode_queue.put(("log", f"[自動判定] 失敗({error})。設定どおりに実行します"))
                 else:
+                    self._diag_stream_ends = stream_end_times(streams)
                     options, notes = resolve_auto_options(
                         options, streams, self.row_data.get(iid, {}).get("channel", "") or ""
                     )
@@ -11886,7 +11958,8 @@ class App(tk.Tk):
                 self.encode_queue.put(("log", "[中断] 合体の途中で止めました。字幕・解説放送なしの完成品(1回目の出力)は残してあります"))
 
         if not self.stop_requested:
-            diag_label, diag_issues = analyze_ffmpeg_log(collected_lines, process.returncode)
+            diag_label, diag_issues = analyze_ffmpeg_log(
+                collected_lines, process.returncode, getattr(self, "_diag_stream_ends", None))
             if any(("Not overwriting" in l) or ("Error opening output file" in l) for l in collected_lines):
                 if any("bitstream filter" in l for l in collected_lines):
                     diag_issues = list(diag_issues) + [("出力ファイルを作れませんでした(音声の形式に合わない設定でした)", 1, [])]
