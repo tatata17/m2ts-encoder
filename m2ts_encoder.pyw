@@ -3440,7 +3440,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.02.1"
+APP_VERSION = "2026.12.05.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -7988,8 +7988,10 @@ class PluginHost:
     def __init__(self, app):
         self.api_version = PLUGIN_API_VERSION
         self.app = app
+        self._real_app = app  # 「プラグインの画面」にまとめて開く間だけ、self.app を、その画面の中の置き場所に差しかえる
         self._owner = ""  # いま register() を実行中のプラグインの名前(登録の持ち主として記録する)
         self._menu_items: List[Tuple[str, str]] = []                      # (持ち主, メニューの表示名)
+        self._commands: Dict[str, object] = {}                            # メニューの表示名 → プラグインが渡した command
         self._scan_extensions: List[dict] = []                            # {"owner","ext","var","check"}
         self._info_providers: List[Tuple[str, object]] = []               # (持ち主, fn)
         self._output_name_fallbacks: List[Tuple[str, object]] = []        # (持ち主, fn)
@@ -7998,14 +8000,14 @@ class PluginHost:
     @property
     def settings(self) -> Dict[str, str]:
         """本体と共有の設定(dict)。自分用の値は、ほかと重ならないキー名で入れること"""
-        return self.app.settings
+        return self._real_app.settings
 
     def save_settings(self) -> None:
-        save_settings(self.app.settings)
+        save_settings(self._real_app.settings)
 
     def log(self, msg) -> None:
         """本体のログ欄に1行出す(どのスレッドから呼んでもよい)"""
-        self.app._log_threadsafe(str(msg))
+        self._real_app._log_threadsafe(str(msg))
 
     # ---- メニュー
     def _plugin_menu(self):
@@ -8013,12 +8015,17 @@ class PluginHost:
         プラグインが足す項目の置き場所(「ツール」→「プラグイン」)。最初の項目が足されるときに作る。
         プラグインが増えても、「ツール」メニューそのものが長くならないように、1つにまとめる。
         """
-        app = self.app
+        app = self._real_app
         menu = getattr(app, "plugin_menu", None)
         if menu is None:
             menu = tk.Menu(app.tool_menu, tearoff=0)
             app.tool_menu.add_cascade(label=PLUGIN_MENU_LABEL, menu=menu)
             app.plugin_menu = menu
+            # 先頭に、まとめて表示する画面の入り口と、その切りかえを置く
+            app.plugin_hub_var = tk.BooleanVar(value=app.settings.get(PLUGIN_HUB_SETTING, "1") != "0")
+            menu.add_command(label=PLUGIN_HUB_MENU_LABEL, command=app._open_plugin_hub)
+            menu.add_checkbutton(label="1つの画面にまとめて開く", variable=app.plugin_hub_var, command=app._toggle_plugin_hub)
+            menu.add_separator()
         return menu
 
     def add_tool_menu_item(self, label: str, command) -> None:
@@ -8028,12 +8035,42 @@ class PluginHost:
         owner, label = self._owner, str(label)
 
         def run():
+            app = self._real_app
+            if getattr(app, "plugin_hub_var", None) is not None and app.plugin_hub_var.get():
+                app._open_plugin_hub(label)      # 「プラグインの画面」の中に開く
+                return
             try:
                 command()
             except Exception as e:  # プラグインの中の失敗で、本体を止めない
                 self.log(f"[プラグイン] {owner}: 「{label}」でエラーになりました: {type(e).__name__}: {e}")
         self._plugin_menu().add_command(label=label, command=run)
         self._menu_items.append((owner, label))
+        self._commands[label] = command
+
+    def _open_in(self, parent, label: str):
+        """
+        プラグインの画面を、parent(「プラグインの画面」の中の置き場所)の中に作らせる。
+        プラグインは、ふつう tk.Toplevel(host.app) でウインドウを作る。そこで、command を呼ぶ間だけ host.app を parent に
+        差しかえて、できたウインドウを parent の子にする(parent は、本体にしかないものを聞かれたら、本体に回す)。
+        戻り値: (parent の中にできたウインドウ か None, 別のウインドウとして開いたか)
+        """
+        command = self._commands.get(label)
+        if command is None:
+            return None, False
+        owner = next((o for o, name in self._menu_items if name == label), "")
+        root = self._real_app
+        inside_before = set(parent.winfo_children())
+        outside_before = set(root.winfo_children())
+        self.app = parent
+        try:
+            command()
+        except Exception as e:  # プラグインの中の失敗で、本体を止めない
+            self.log(f"[プラグイン] {owner}: 「{label}」でエラーになりました: {type(e).__name__}: {e}")
+        finally:
+            self.app = root
+        inside = [w for w in parent.winfo_children() if w not in inside_before and w.winfo_class() == "Toplevel"]
+        outside = [w for w in root.winfo_children() if w not in outside_before and w.winfo_class() == "Toplevel"]
+        return (inside[0] if inside else None), bool(outside)
 
     # ---- スキャン
     def register_scan_extension(self, ext: str, default: bool = True) -> None:
@@ -8049,7 +8086,7 @@ class PluginHost:
             raise ValueError(f"register_scan_extension: {ext} は本体が扱う拡張子なので登録できません")
         if any(e["ext"] == ext for e in self._scan_extensions):
             return  # すでに登録済み(先に登録したものを使う)
-        app = self.app
+        app = self._real_app
         key = "plugin_scan_ext" + ext            # チェックの状態は、設定に覚えておく
         saved = app.settings.get(key)
         var = tk.BooleanVar(value=(saved != "0") if saved in ("0", "1") else bool(default))
@@ -8096,8 +8133,9 @@ class PluginHost:
         self._scan_extensions = [e for e in self._scan_extensions if e["owner"] != owner]
         self._info_providers = [x for x in self._info_providers if x[0] != owner]
         self._output_name_fallbacks = [x for x in self._output_name_fallbacks if x[0] != owner]
-        menu = getattr(self.app, "plugin_menu", None)
+        menu = getattr(self._real_app, "plugin_menu", None)
         for item_owner, label in [m for m in self._menu_items if m[0] == owner]:
+            self._commands.pop(label, None)
             try:
                 menu.delete(menu.index(label))
             except Exception:
@@ -8152,6 +8190,319 @@ class PluginHost:
                     continue
             self.log(f"[プラグイン] {owner}: 返された出力名は使えませんでした(同じ名前のファイルがある、など): {os.path.basename(got)}")
         return None
+
+
+# ----------------------------------------------------------------------
+# プラグインの画面(プラグインを、1つのウインドウにまとめて表示する)
+# ----------------------------------------------------------------------
+PLUGIN_HUB_MENU_LABEL = "プラグインの画面を開く..."
+PLUGIN_HUB_SETTING = "plugin_hub"                  # "0" = まとめない(これまでどおり、プラグインごとに別のウインドウ)
+PLUGIN_FAVORITES_SETTING = "plugin_favorites"      # お気に入りにしたプラグインの表示名(改行で区切る)
+PLUGIN_HUB_LAST_SETTING = "plugin_hub_last"        # 最後に開いていたプラグインの表示名
+PLUGIN_HUB_SEPARATOR = "::線::"                     # 一覧の、お気に入りとそれ以外の間の線(プラグインの名前とは重ならない値)
+
+
+def plugin_display_name(label: str) -> str:
+    """メニューの表示名から、一覧に出す名前を作る(「CMを収集する...」→「CMを収集する」)"""
+    return str(label).rstrip(".…").strip() or str(label)
+
+
+def parse_plugin_favorites(text) -> List[str]:
+    """設定に入っているお気に入り(改行区切りの文字列)を、一覧にする。形がおかしければ、空"""
+    if not isinstance(text, str):
+        return []
+    seen, result = set(), []
+    for line in text.split("\n"):
+        line = line.strip()
+        if line and line not in seen:
+            seen.add(line)
+            result.append(line)
+    return result
+
+
+def plugin_list_order(labels: List[str], favorites: List[str]) -> List[str]:
+    """
+    「プラグインの画面」の一覧の並び。お気に入りを上に(お気に入りにした順)、そのあとに残りを(読みこんだ順)。
+    両方あるときは、間に線(PLUGIN_HUB_SEPARATOR)を入れる。いまは無いプラグインのお気に入りは、出さない。
+    """
+    known = list(dict.fromkeys(labels))
+    top = [name for name in favorites if name in known]
+    rest = [name for name in known if name not in top]
+    return top + ([PLUGIN_HUB_SEPARATOR] if top and rest else []) + rest
+
+
+class PluginPane(ttk.Frame):
+    """
+    「プラグインの画面」の中の、プラグインを表示する場所。
+    プラグインは host.app を親にしてウインドウを作るので、開くときだけ、これを host.app として渡す。
+    プラグインが、本体にしかないもの(app.tree・app.row_data・app._current_encoder など)を聞いてきたら、本体に回す。
+    """
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self._plugin_app = app
+
+    def __getattr__(self, name):
+        # ふつうの探し方で見つからなかった名前だけが、ここに来る
+        if name == "_plugin_app":
+            raise AttributeError(name)
+        return getattr(self._plugin_app, name)
+
+
+class PluginHubWindow(tk.Toplevel):
+    """「ツール」→「プラグイン」→「プラグインの画面を開く...」。左の一覧からプラグインを選んで、右に表示する"""
+
+    NOTE_FIRST = "左の一覧から、使うプラグインを選んでください。"
+    NOTE_CLOSED = "このプラグインは閉じました。\n左の一覧から選ぶと、もう一度開きます。"
+    NOTE_OUTSIDE = ("このプラグインは、別のウインドウで開きました。\n"
+                    "(この画面の中には入れられない作りのプラグインです。そのウインドウを使ってください)")
+    NOTE_FAILED = "このプラグインは、開けませんでした。\n理由は、本体のログに出ています。"
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.host = app.plugin_host
+        self.title("プラグイン")
+        try:
+            width = max(900, min(1400, int(self.winfo_screenwidth()) - 60))
+            height = max(560, min(820, int(self.winfo_screenheight()) - 110))
+        except (tk.TclError, TypeError, ValueError):
+            width, height = 1320, 760
+        self.geometry(f"{width}x{height}+20+10")
+        self.minsize(900, 520)
+        self.windows: Dict[str, object] = {}     # 表示名 → この画面の中に開いているプラグインの画面
+        self.current: Optional[str] = None
+        self._marks = None
+        self._closed = False
+        self.favorites = parse_plugin_favorites(app.settings.get(PLUGIN_FAVORITES_SETTING, ""))
+
+        left = ttk.Frame(self, padding=(8, 8, 4, 8))
+        left.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(left, text="プラグイン").pack(anchor="w")
+        box = ttk.Frame(left)
+        box.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self.tree = ttk.Treeview(box, show="tree", selectmode="browse", height=10)
+        self.tree.column("#0", width=260, anchor="w")
+        scroll = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.pack(side=tk.LEFT, fill=tk.Y)
+        self.tree.tag_configure("line", foreground="#999999")
+        self.tree.tag_configure("busy", foreground="#0050c8")
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
+        self.tree.bind("<Button-3>", self._on_menu)
+        self.favorite_button = ttk.Button(left, text="★ お気に入りにする", command=self._toggle_favorite)
+        self.favorite_button.pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(left, text="プラグインを更新...", command=app._open_plugin_update).pack(fill=tk.X, pady=(4, 0))
+        ttk.Label(left, foreground="#666666", justify="left", wraplength=230,
+                  text="★ = お気に入り(上に並びます)\n● = 開いている / ▶ = 処理中\n\nこの画面を閉じても、開いたプラグインと、処理は、そのまま残ります。").pack(
+            anchor="w", pady=(8, 0))
+        self.menu = tk.Menu(self, tearoff=0)
+        self.menu.add_command(label="お気に入りにする / 外す", command=self._toggle_favorite)
+
+        ttk.Separator(self, orient="vertical").pack(side=tk.LEFT, fill=tk.Y)
+        self.pane = PluginPane(self, app)
+        self.pane.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.note_var = tk.StringVar(value=self.NOTE_FIRST)
+        self.note = ttk.Label(self.pane, textvariable=self.note_var, anchor="center", justify="center", foreground="#666666")
+        self.note.pack(fill=tk.BOTH, expand=True)
+
+        self.protocol("WM_DELETE_WINDOW", self.hide)
+        self._fill()
+        self.after(400, self._tick)
+
+    # ---- 一覧
+    def labels(self) -> List[str]:
+        return [label for _owner, label in self.host._menu_items if label in self.host._commands]
+
+    def _alive(self, label) -> bool:
+        window = self.windows.get(label)
+        try:
+            return window is not None and bool(window.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _busy(self, label) -> bool:
+        worker = getattr(self.windows.get(label), "_worker", None)
+        try:
+            return self._alive(label) and worker is not None and worker.is_alive()
+        except Exception:
+            return False
+
+    def busy_windows(self) -> list:
+        """処理中のプラグインの画面(本体を閉じるときに、止める相手)"""
+        return [self.windows[label] for label in list(self.windows) if self._busy(label)]
+
+    def _row_text(self, label) -> str:
+        mark = "▶" if self._busy(label) else ("●" if self._alive(label) else "　")
+        return mark + (" ★ " if label in self.favorites else " 　 ") + plugin_display_name(label)
+
+    def _fill(self):
+        """一覧を作りなおす(お気に入りを変えたとき)"""
+        chosen = self.current
+        self.tree.delete(*self.tree.get_children())
+        for label in plugin_list_order(self.labels(), self.favorites):
+            if label == PLUGIN_HUB_SEPARATOR:
+                self.tree.insert("", tk.END, iid=label, text="────────────", tags=("line",))
+            else:
+                self.tree.insert("", tk.END, iid=label, text=self._row_text(label), tags=(("busy",) if self._busy(label) else ()))
+        self._marks = None
+        if chosen and self.tree.exists(chosen):
+            self.tree.selection_set(chosen)
+        self._update_favorite_button()
+
+    def _update_favorite_button(self):
+        self.favorite_button.configure(text="★ お気に入りから外す" if self.current in self.favorites else "★ お気に入りにする")
+        self.favorite_button.state(["!disabled" if self.current else "disabled"])
+
+    def _on_menu(self, event):
+        row = self.tree.identify_row(event.y)
+        if not row or row == PLUGIN_HUB_SEPARATOR:
+            return
+        self.tree.selection_set(row)
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    def _toggle_favorite(self):
+        label = self.current
+        if not label:
+            return
+        if label in self.favorites:
+            self.favorites.remove(label)
+        else:
+            self.favorites.append(label)
+        self.app.settings[PLUGIN_FAVORITES_SETTING] = "\n".join(self.favorites)
+        save_settings(self.app.settings)
+        self._fill()
+
+    # ---- 表示
+    def _on_select(self):
+        chosen = self.tree.selection()
+        if not chosen:
+            return
+        if chosen[0] == PLUGIN_HUB_SEPARATOR:        # 線は選べない: 前に選んでいたものに戻す
+            if self.current and self.tree.exists(self.current):
+                self.tree.selection_set(self.current)
+            else:
+                self.tree.selection_remove(chosen[0])
+            return
+        self.show(chosen[0])
+
+    def _hide_all(self):
+        for label in list(self.windows):
+            if self._alive(label):
+                try:
+                    self.tk.call("pack", "forget", self.windows[label]._w)
+                except tk.TclError:
+                    pass
+        self.note.pack_forget()
+
+    def _show_note(self, text):
+        self.note_var.set(text)
+        self.note.pack(fill=tk.BOTH, expand=True)
+
+    def show(self, label: str):
+        """label のプラグインを、右に表示する(まだ開いていなければ、開く)"""
+        if label not in self.host._commands:
+            return
+        if self.tree.exists(label) and self.tree.selection() != (label,):
+            self.tree.selection_set(label)       # このあと <<TreeviewSelect>> で、もう一度ここに来る
+            self.tree.see(label)
+        if self.current == label and (self._alive(label) or self._tried == label):
+            return
+        self._hide_all()
+        self.current = label
+        self._tried = label
+        self.title("プラグイン - " + plugin_display_name(label))
+        self._update_favorite_button()
+        if self.app.settings.get(PLUGIN_HUB_LAST_SETTING) != label:
+            self.app.settings[PLUGIN_HUB_LAST_SETTING] = label
+            save_settings(self.app.settings)
+        if not self._alive(label):
+            self.windows.pop(label, None)
+            window, outside = self.host._open_in(self.pane, label)
+            if window is not None:
+                try:
+                    # ふつうのウインドウとして作られたものを、ウインドウではなくして、この画面の中に置けるようにする
+                    self.tk.call("wm", "forget", window._w)
+                    self.windows[label] = window
+                except tk.TclError as e:
+                    self.host.log(f"[プラグイン] 「{label}」を、プラグインの画面の中に入れられませんでした(別のウインドウで開きます): {e}")
+                    outside = True
+            if label not in self.windows:
+                self._show_note(self.NOTE_OUTSIDE if outside else self.NOTE_FAILED)
+                return
+        try:
+            self.tk.call("pack", self.windows[label]._w, "-fill", "both", "-expand", "1")
+        except tk.TclError:
+            self._show_note(self.NOTE_FAILED)
+
+    _tried = None
+
+    def _tick(self):
+        """開いているプラグインが、自分の「閉じる」で閉じられたのに気づく。一覧の ●・▶ も、ここで直す"""
+        if self._closed:
+            return
+        try:
+            for label in list(self.windows):
+                if not self._alive(label):
+                    del self.windows[label]
+                    if self.current == label:
+                        self._tried = None
+                        self.current = None
+                        self._hide_all()
+                        self._show_note(self.NOTE_CLOSED)
+                        self.tree.selection_remove(*self.tree.selection())
+                        self._update_favorite_button()
+            marks = tuple(self._row_text(label) for label in self.labels())
+            if marks != self._marks:
+                self._marks = marks
+                for label in self.labels():
+                    if self.tree.exists(label):
+                        self.tree.item(label, text=self._row_text(label), tags=(("busy",) if self._busy(label) else ()))
+        except Exception:
+            pass
+        finally:
+            if not self._closed:
+                try:
+                    self.after(400, self._tick)
+                except Exception:
+                    pass                             # 画面がもう無い
+
+    # ---- 閉じる
+    def hide(self):
+        """× で閉じたとき: かくすだけ(開いたプラグインと、その処理は、そのまま)"""
+        self.withdraw()
+
+    def reveal(self, label: Optional[str] = None):
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        if label:
+            self.show(label)
+        elif self.current is None:
+            last = self.app.settings.get(PLUGIN_HUB_LAST_SETTING)
+            order = [name for name in plugin_list_order(self.labels(), self.favorites) if name != PLUGIN_HUB_SEPARATOR]
+            first = last if last in order else (order[0] if order else None)
+            if first:
+                self.show(first)
+
+    def close_all(self):
+        """まとめるのをやめるとき: 中のプラグインを閉じて、この画面も消す(処理中のものがあれば、呼ばないこと)"""
+        self._closed = True
+        for label in list(self.windows):
+            window = self.windows.pop(label)
+            try:
+                closer = getattr(window, "_close", None)
+                if callable(closer):
+                    closer()
+                if window.winfo_exists():
+                    window.destroy()
+            except Exception:
+                pass
+        self.destroy()
 
 
 class App(tk.Tk):
@@ -8292,6 +8643,34 @@ class App(tk.Tk):
                 self._append_log(f"[プラグイン] {name}: エラーのため無効にしました: {type(e).__name__}: {e}")
             finally:
                 host._owner = ""
+
+    def _open_plugin_hub(self, label: Optional[str] = None):
+        """「プラグインの画面」を開く(開いていれば前面に出す)。label があれば、そのプラグインを表示する"""
+        hub = getattr(self, "_plugin_hub", None)
+        try:
+            if hub is None or not hub.winfo_exists():
+                hub = self._plugin_hub = PluginHubWindow(self)
+            hub.reveal(label)
+        except tk.TclError as e:
+            self._append_log(f"[プラグイン] プラグインの画面を開けませんでした: {e}")
+
+    def _toggle_plugin_hub(self):
+        """「1つの画面にまとめて開く」を切りかえたとき"""
+        enabled = bool(self.plugin_hub_var.get())
+        hub = getattr(self, "_plugin_hub", None)
+        if not enabled and hub is not None:
+            try:
+                if hub.winfo_exists():
+                    if hub.busy_windows():
+                        self.plugin_hub_var.set(True)
+                        messagebox.showinfo("プラグイン", "処理中のプラグインがあります。\n終わってから、切りかえてください。", parent=self)
+                        return
+                    hub.close_all()      # 中に開いたままだと、メニューから開いても、かくれた画面の中に出てしまう
+            except tk.TclError:
+                pass
+            self._plugin_hub = None
+        self.settings[PLUGIN_HUB_SETTING] = "1" if enabled else "0"
+        save_settings(self.settings)
 
     def _open_plugin_update(self):
         """プラグインの更新のウインドウ(開いていれば前面に出す)"""
@@ -11320,7 +11699,14 @@ class App(tk.Tk):
     def _busy_tool_windows(self) -> list:
         """処理中のツールのウインドウ(動画ファイルの変換・縦横比を直す)"""
         busy = []
-        for w in self.winfo_children():
+        windows = list(self.winfo_children())
+        hub = getattr(self, "_plugin_hub", None)
+        if hub is not None:                       # 「プラグインの画面」の中に開いているプラグインも、見る
+            try:
+                windows += [w for w in hub.windows.values() if w.winfo_exists()]
+            except Exception:
+                pass
+        for w in windows:
             worker = getattr(w, "_worker", None)
             if worker is not None and hasattr(w, "_request_stop") and worker.is_alive():
                 busy.append(w)
