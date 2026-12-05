@@ -3440,7 +3440,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.05.2"
+APP_VERSION = "2026.12.05.3"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -8231,6 +8231,34 @@ def plugin_list_order(labels: List[str], favorites: List[str]) -> List[str]:
     return top + ([PLUGIN_HUB_SEPARATOR] if top and rest else []) + rest
 
 
+PLUGIN_WINDOW_ONLY_METHODS = ("geometry", "minsize", "maxsize", "resizable", "protocol", "attributes", "iconbitmap", "iconphoto",
+                              "transient", "withdraw", "deiconify", "iconify", "state", "overrideredirect", "positionfrom", "sizefrom")
+
+
+def soften_window_methods(window, on_title=None):
+    """
+    「プラグインの画面」の中に入れたプラグインの画面は、もうウインドウではないので、title() や geometry() など、
+    ウインドウにしか効かない命令を呼ぶとエラーになる。プラグインがあとから呼んでも止まらないように、何もしない命令に差しかえる。
+    title("名前") だけは、名前を覚えて on_title(名前) に知らせる(引数なしの title() は、覚えている名前を返す)。
+    """
+    names = {"text": ""}
+
+    def title(text=None):
+        if text is None:
+            return names["text"]
+        names["text"] = str(text)
+        if on_title is not None:
+            on_title(names["text"])
+        return ""
+
+    def nothing(*args, **kwargs):
+        return ""
+    window.title = window.wm_title = title
+    for name in PLUGIN_WINDOW_ONLY_METHODS:
+        setattr(window, name, nothing)
+        setattr(window, "wm_" + name, nothing)
+
+
 class PluginPane(ttk.Frame):
     """
     「プラグインの画面」の中の、プラグインを表示する場所。
@@ -8457,6 +8485,7 @@ class PluginHubWindow(tk.Toplevel):
         except tk.TclError:
             pass
         self.tk.call("wm", "forget", window._w)
+        soften_window_methods(window)            # あとから title() などを呼ばれても、止まらないように
         if sys.platform == "win32":
             self._make_child_window(window)
 

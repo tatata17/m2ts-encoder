@@ -365,7 +365,7 @@ def register(host):
   <div class="table-wrap"><table>
     <tr><th>名前</th><th>内容</th></tr>
     <tr><td><code>host.api_version</code></td><td>本体のしくみの版(整数)です。</td></tr>
-    <tr><td><code>host.app</code></td><td>アプリのメインウインドウです。本体の中身に直接さわれますが、本体の更新で変わることがあります。ウインドウを作るときは、メニューから呼ばれたその場で <code>tk.Toplevel(host.app)</code> としてください。こうして作ったウインドウは、「プラグインの画面」の中に表示されます(その中では、ウインドウの <code>title()</code> や <code>geometry()</code> は使えません。作るときに済ませてください)。<code>register</code> のときに <code>host.app</code> を覚えておいて使うと、別のウインドウとして開きます。</td></tr>
+    <tr><td><code>host.app</code></td><td>アプリのメインウインドウです。本体の中身に直接さわれますが、本体の更新で変わることがあります。ウインドウを作るときは、メニューから呼ばれたその場で <code>tk.Toplevel(host.app)</code> としてください。こうして作ったウインドウは、「プラグインの画面」の中に表示されます。メニューから呼ばれている間だけ、<code>host.app</code> は、その画面の中の置き場所を指します(本体の中身は、これまでどおり <code>host.app</code> から読めます)。中に入ったあとは、ウインドウにしか効かない命令(<code>title()</code>・<code>geometry()</code>・<code>minsize()</code>・<code>resizable()</code>・<code>protocol()</code> など)は、呼んでも何も起きません(2026.12.05.3 から。エラーにはなりません)。名前や大きさは、作るときに決めてください。<code>register</code> のときに <code>host.app</code> を覚えておいて使うと、別のウインドウとして開きます。</td></tr>
     <tr><td><code>host.settings</code></td><td>本体と共有の設定(dict)です。自分用の値は、ほかと重ならないキーの名前で入れます。</td></tr>
     <tr><td><code>host.save_settings()</code></td><td>設定をファイルに保存します。</td></tr>
     <tr><td><code>host.log(msg)</code></td><td>ログの欄に1行出します。どのスレッドから呼んでもかまいません。</td></tr>

@@ -214,5 +214,24 @@ class PluginHubList(Case):
         self.assertEqual(m.plugin_display_name("..."), "...")
 
 
+class EmbeddedWindowMethods(Case):
+    """中に入れたプラグインの画面で、ウインドウにしか効かない命令を呼んでも、止まらない"""
+
+    def test_window_only_calls_do_nothing(self):
+        window = type("W", (), {})()
+        m.soften_window_methods(window)
+        window.geometry("900x500")
+        window.minsize(100, 100)
+        window.protocol("WM_DELETE_WINDOW", lambda: None)
+        window.wm_attributes("-topmost", True)
+        self.assertEqual(window.geometry(), "")
+
+    def test_title_is_remembered_and_reported(self):
+        window, seen = type("W", (), {})(), []
+        m.soften_window_methods(window, seen.append)
+        window.title("うさぎの旅 - 処理中")
+        self.assertEqual((window.title(), seen), ("うさぎの旅 - 処理中", ["うさぎの旅 - 処理中"]))
+
+
 if __name__ == "__main__":
     unittest.main()
