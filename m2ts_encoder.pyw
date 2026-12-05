@@ -3440,7 +3440,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.05.1"
+APP_VERSION = "2026.12.05.2"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -8294,8 +8294,8 @@ class PluginHubWindow(tk.Toplevel):
         self.favorite_button = ttk.Button(left, text="★ お気に入りにする", command=self._toggle_favorite)
         self.favorite_button.pack(fill=tk.X, pady=(6, 0))
         ttk.Button(left, text="プラグインを更新...", command=app._open_plugin_update).pack(fill=tk.X, pady=(4, 0))
-        ttk.Label(left, foreground="#666666", justify="left", wraplength=230,
-                  text="★ = お気に入り(上に並びます)\n● = 開いている / ▶ = 処理中\n\nこの画面を閉じても、開いたプラグインと、処理は、そのまま残ります。").pack(
+        ttk.Label(left, foreground="#666666", justify="left", wraplength=270,
+                  text="★ = お気に入り(上に並びます)\n● = 開いている / ▶ = 処理中\n\n× で閉じても、処理は続きます。").pack(
             anchor="w", pady=(8, 0))
         self.menu = tk.Menu(self, tearoff=0)
         self.menu.add_command(label="お気に入りにする / 外す", command=self._toggle_favorite)
@@ -8425,8 +8425,7 @@ class PluginHubWindow(tk.Toplevel):
             window, outside = self.host._open_in(self.pane, label)
             if window is not None:
                 try:
-                    # ふつうのウインドウとして作られたものを、ウインドウではなくして、この画面の中に置けるようにする
-                    self.tk.call("wm", "forget", window._w)
+                    self._take_in(window)
                     self.windows[label] = window
                 except tk.TclError as e:
                     self.host.log(f"[プラグイン] 「{label}」を、プラグインの画面の中に入れられませんでした(別のウインドウで開きます): {e}")
@@ -8440,6 +8439,49 @@ class PluginHubWindow(tk.Toplevel):
             self._show_note(self.NOTE_FAILED)
 
     _tried = None
+
+    def _take_in(self, window):
+        """
+        ふつうのウインドウとして作られたプラグインの画面を、ウインドウではなくして、この画面の中に置けるようにする(wm forget)。
+        Windows では、「作られたが、まだ一度も表示されていない」ウインドウを wm forget すると、中に置いても何も表示されない
+        (ドラッグ&ドロップの登録などで、表示より先にウインドウの実体ができていると、こうなる)。
+        そこで、いったん画面の外で表示させてから(一瞬も見えないように)、中に入れる。
+        """
+        try:
+            window.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+        try:
+            window.geometry("+-32000+-32000")
+            window.update_idletasks()            # ここで、ウインドウとして表示される(画面の外)
+        except tk.TclError:
+            pass
+        self.tk.call("wm", "forget", window._w)
+        if sys.platform == "win32":
+            self._make_child_window(window)
+
+    def _make_child_window(self, window):
+        """Windows: 中に入れたものが、ちゃんと「子の部品」の形になっているかを確かめ、なっていなければ直す(念のため)"""
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd, parent = int(window.winfo_id()), int(self.pane.winfo_id())
+            GWL_STYLE, WS_CHILD, WS_POPUP, WS_CLIPCHILDREN, WS_CLIPSIBLINGS = -16, 0x40000000, 0x80000000, 0x02000000, 0x04000000
+            get = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
+            put = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
+            get.restype = ctypes.c_ssize_t
+            get.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            put.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+            user32.GetParent.restype = ctypes.c_void_p
+            user32.GetParent.argtypes = [ctypes.c_void_p]
+            user32.SetParent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            style = get(hwnd, GWL_STYLE) & 0xFFFFFFFF
+            if not style & WS_CHILD or style & WS_POPUP:
+                put(hwnd, GWL_STYLE, ((style & ~WS_POPUP) | WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS) & 0x7FFFFFFF)
+            if (user32.GetParent(hwnd) or 0) != parent:
+                user32.SetParent(hwnd, parent)
+        except Exception as e:
+            self.host.log(f"[プラグイン] プラグインの画面の中に入れる処理で、確かめられないことがありました: {type(e).__name__}: {e}")
 
     def _tick(self):
         """開いているプラグインが、自分の「閉じる」で閉じられたのに気づく。一覧の ●・▶ も、ここで直す"""
