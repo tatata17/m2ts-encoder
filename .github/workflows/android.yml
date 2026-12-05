@@ -3,7 +3,6 @@ name: m2ts リモコン(Android)
 on:
   push:
     branches: ["**"]
-    tags: ["remote-v*"]
     paths:
       - "android/**"
       - ".github/workflows/android.yml"
@@ -44,19 +43,6 @@ jobs:
             echo "::warning::署名の鍵(Secrets)が無いので、デバッグ用の鍵でビルドします"
           fi
 
-      - name: タグと版番号が合っているか確かめる
-        if: startsWith(github.ref, 'refs/tags/remote-v')
-        run: |
-          name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          if [ "remote-v$name" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::タグ($GITHUB_REF_NAME)と versionName($name)が合っていません"
-            exit 1
-          fi
-          if [ "${{ steps.key.outputs.signed }}" != "yes" ]; then
-            echo "::error::署名の鍵(Secrets の REMOTE_KEYSTORE_BASE64 / REMOTE_KEYSTORE_PASSWORD)が登録されていません"
-            exit 1
-          fi
-
       - name: ビルド
         env:
           KEYSTORE_FILE: ${{ steps.key.outputs.file }}
@@ -74,11 +60,16 @@ jobs:
           name: m2ts-remote-apk
           path: ${{ env.APK }}
 
+      # main に入った版で、まだ Releases に無い版番号なら、Releases に置く(タグ remote-v… も、ここで付く)
       - name: Releases に置く
-        if: startsWith(github.ref, 'refs/tags/remote-v')
+        if: github.ref == 'refs/heads/main' && steps.key.outputs.signed == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$APK" \
-            --title "m2ts リモコン ${GITHUB_REF_NAME#remote-v}" \
-            --notes-file release-notes.md
+          name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if gh release view "remote-v$name" > /dev/null 2>&1; then
+            echo "remote-v$name は、もう Releases にあります(版番号を上げると、新しく置きます)"
+          else
+            gh release create "remote-v$name" "$APK" --target "$GITHUB_SHA" \
+              --title "m2ts リモコン $name" --notes-file release-notes.md
+          fi

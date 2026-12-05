@@ -12,5 +12,5 @@ PC の側には、プラグイン「スマホから操作する」(`remote_contr
 GitHub Actions(`.github/workflows/android.yml`)でビルドします。
 
 - `android/` を変えて push すると、ビルドだけ確かめます
-- `remote-v1.2.3` の形のタグを push すると、署名した APK を Releases に置きます(タグの番号は、`app/build.gradle.kts` の `versionName` と同じにします)
+- `app/build.gradle.kts` の `versionName`(と `versionCode`)を上げて main に入れると、署名した APK を Releases に `remote-v版番号` として置きます(同じ版番号がもうあれば、置きません)
 - 署名の鍵は、リポジトリには置きません。Secrets の `REMOTE_KEYSTORE_BASE64` と `REMOTE_KEYSTORE_PASSWORD` から渡します
