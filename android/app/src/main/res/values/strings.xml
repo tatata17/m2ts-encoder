@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">m2ts リモコン</string>
+    <string name="log_title">ログ</string>
+    <string name="setup_title">接続の設定</string>
+</resources>
