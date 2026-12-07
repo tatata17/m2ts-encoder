@@ -30,9 +30,13 @@ $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "$name.lnk"
 $desktop = Join-Path ([Environment]::GetFolderPath("Desktop")) "$name.lnk"
 Check (Test-Path -LiteralPath $startMenu) "スタートメニューにショートカットができた"
 Check (Test-Path -LiteralPath $desktop) "デスクトップにショートカットができた"
+# ショートカットの中身を読む(WScript.Shell は、日本語の名前の .lnk をうまく開けないので、英字の名前に写してから読む)
+$copy = Join-Path $env:RUNNER_TEMP "check.lnk"
+Copy-Item -LiteralPath $startMenu -Destination $copy -Force
 $shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut($startMenu)
-Check ($link.TargetPath -eq $pythonw) "ショートカットが、同梱の pythonw.exe を指している"
+$link = $shell.CreateShortcut($copy)
+Write-Host "ショートカット: $($link.TargetPath) $($link.Arguments) / 作業フォルダ $($link.WorkingDirectory) / アイコン $($link.IconLocation)"
+Check ((Resolve-Path $link.TargetPath).Path -eq (Resolve-Path $pythonw).Path) "ショートカットが、同梱の pythonw.exe を指している"
 Check ($link.Arguments -like "*m2ts_encoder.pyw*") "ショートカットが、アプリ本体を渡している"
 
 & $python -c "import tkinter, tkinterdnd2; root = tkinter.Tk(); root.update(); root.destroy(); print('tkinter ok')"
