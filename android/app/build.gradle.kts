@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.tatata17.m2tsremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -56,4 +56,6 @@ android {
 dependencies {
     // QR コードを読み取る(ZXing の、読み取りの計算の部分だけ。カメラの扱いは、アプリの中に書いてある)
     implementation("com.google.zxing:core:3.5.3")
+    // ページを、指の動きに合わせて左右にずらす
+    implementation("androidx.viewpager:viewpager:1.0.0")
 }

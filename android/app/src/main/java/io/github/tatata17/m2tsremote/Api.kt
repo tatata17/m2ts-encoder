@@ -1,6 +1,7 @@
 package io.github.tatata17.m2tsremote
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
@@ -129,6 +130,23 @@ object Background {
                 main.post { failed("エラーになりました: ${e.javaClass.simpleName}") }
             }
         }
+    }
+}
+
+/**
+ * QR コードの中身(m2tsremote://connect?a=アドレス&c=合言葉)から、アドレスと合言葉を取り出す。
+ * 形がちがえば、null。
+ */
+fun parseLink(text: String?): Pair<String, String>? {
+    if (text.isNullOrBlank()) return null
+    return try {
+        val uri = Uri.parse(text.trim())
+        if (uri.scheme != "m2tsremote" || uri.host != "connect") return null
+        val address = uri.getQueryParameter("a")?.trim().orEmpty()
+        val code = uri.getQueryParameter("c")?.trim().orEmpty()
+        if (address.isEmpty() || code.isEmpty()) null else Pair(address, code)
+    } catch (e: Exception) {
+        null
     }
 }
 

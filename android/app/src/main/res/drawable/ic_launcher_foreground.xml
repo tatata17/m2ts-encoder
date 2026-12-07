@@ -9,13 +9,13 @@
         android:fillColor="#FFFFFF"
         android:pathData="M34,36h40a4,4 0,0 1,4 4v24a4,4 0,0 1,-4 4h-40a4,4 0,0 1,-4 -4v-24a4,4 0,0 1,4 -4z" />
     <path
-        android:fillColor="#1F3A5F"
+        android:fillColor="#0E7C6B"
         android:pathData="M49,43l14,9l-14,9z" />
     <!-- 電波(外から操作する) -->
     <path
-        android:fillColor="#7FD1FF"
+        android:fillColor="#BFEFE6"
         android:pathData="M46,74h16v3h-16z" />
     <path
-        android:fillColor="#7FD1FF"
+        android:fillColor="#BFEFE6"
         android:pathData="M40,80h28v3h-28z" />
 </vector>

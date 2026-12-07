@@ -5,29 +5,35 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
-import android.view.Menu
-import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.Spinner
+import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.viewpager.widget.PagerAdapter
+import androidx.viewpager.widget.ViewPager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -46,262 +52,728 @@ class Row(json: JSONObject) {
     val diag: String = json.optString("diag")
 }
 
-/** 一覧を見て、選んで、エンコードを始める画面 */
+/**
+ * 画面は1つ。上に状態、まんなかに4つのページ(録画・ログ・フォルダ・設定)、下にタブ。
+ * ページは横に並んでいて、指の動きに合わせて左右にずれる(下のタブを押しても切りかわる)。
+ */
 class MainActivity : Activity() {
     companion object {
-        private const val INTERVAL_MS = 4000L
-        private const val MENU_RELOAD = 1
-        private const val MENU_SCAN = 2
-        private const val MENU_LOG = 3
-        private const val MENU_SETUP = 4
-        private const val MENU_UPDATE = 5
+        private const val STATE_INTERVAL_MS = 4000L
+        private const val LOG_INTERVAL_MS = 3000L
+        private const val LOG_MAX_CHARS = 120_000
+        private const val FOLDERS_SHOWN = 300
+        private const val REQUEST_SCAN = 1
         private const val RELEASES_API = "https://api.github.com/repos/tatata17/m2ts-encoder/releases?per_page=40"
         private const val TAG_PREFIX = "remote-v"
     }
 
-    private lateinit var header: TextView
-    private lateinit var onlyNew: CheckBox
-    private lateinit var countText: TextView
-    private lateinit var list: ListView
-    private lateinit var presetSpinner: Spinner
-    private lateinit var startButton: Button
-    private lateinit var stopButton: Button
+    // ---- 色
+    private val cPrimary = 0xFF0E7C6B.toInt()
+    private val cBackground = 0xFFF2F5F4.toInt()
+    private val cCard = 0xFFFFFFFF.toInt()
+    private val cText = 0xFF1C2127.toInt()
+    private val cSub = 0xFF5E6978.toInt()
+    private val cLine = 0xFFDCE3E1.toInt()
+    private val cGood = 0xFF2E7D32.toInt()
+    private val cBad = 0xFFC62828.toInt()
+    private val cWarn = 0xFF9A6200.toInt()
+    private val cBusy = 0xFF1B5E9B.toInt()
 
+    // ---- 画面の部品
+    private val tabOrder = listOf("rec", "log", "folder", "settings")
+    private val tabNames = mapOf("rec" to "録画", "log" to "ログ", "folder" to "フォルダ", "settings" to "設定")
+    private var tab = "rec"
+    private val tabViews = HashMap<String, TextView>()
+    private lateinit var pager: ViewPager
+    private lateinit var status: TextView
+    private lateinit var stopButton: Button
+    private lateinit var progressBar: ProgressBar
+    private lateinit var actionBar: LinearLayout
+
+    private lateinit var recInfo: TextView
+    private lateinit var recCount: TextView
+    private lateinit var onlyNewButton: Button
+    private lateinit var selectAllButton: Button
+    private lateinit var recList: ListView
+    private val adapter = RowAdapter()
+
+    private lateinit var resultCard: LinearLayout
+    private lateinit var resultText: TextView
+    private lateinit var logText: TextView
+    private lateinit var logScroll: ScrollView
+
+    private lateinit var folderBox: LinearLayout
+    private lateinit var addressEdit: EditText
+    private lateinit var codeEdit: EditText
+    private lateinit var setupResult: TextView
+    private lateinit var testButton: Button
+
+    // ---- 状態
     private val handler = Handler(Looper.getMainLooper())
-    private val tick = Runnable { load() }
+    private val stateTick = Runnable { loadState() }
+    private val logTick = Runnable { loadLog() }
     private var resumed = false
-    private var loading = false
-    private var busy = false                    // 頼みを送っている途中(ボタンを二度押しさせない)
+    private var loadingState = false
+    private var loadingLog = false
+    private var busy = false                       // 頼みを送っている途中(ボタンを二度押しさせない)
     private var state: JSONObject? = null
+    private var problem: String? = null             // つながらない理由(つながっていれば null)
     private var allRows: List<Row> = emptyList()
     private var shownRows: List<Row> = emptyList()
     private val selected = LinkedHashSet<String>()
     private var presets: List<String> = emptyList()
-    private val adapter = RowAdapter()
+    private var onlyNew = true
+    private var logAfter = 0
+    private val logBuffer = StringBuilder()
+    private var browsePath: String? = null          // フォルダのページで見ている場所(null = まだ見ていない)
+    private var browseData: JSONObject? = null
+    private var browseLoading = false
+    private var browseRecursive = false
 
     // ------------------------------------------------------------------
-    // 画面を作る
+    // 起動
     // ------------------------------------------------------------------
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = dp(10)
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        header = TextView(this).apply {
-            textSize = 13f
-            setPadding(pad, pad, pad, dp(6))
-            text = "つないでいます..."
-        }
-        column.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-
-        val tools = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), 0, dp(6), 0)
-        }
-        onlyNew = CheckBox(this).apply {
-            text = "未変換だけ"
-            isChecked = Prefs.onlyNew(this@MainActivity)
-            setOnCheckedChangeListener { _, checked ->
-                Prefs.setOnlyNew(this@MainActivity, checked)
-                showRows()
-            }
-        }
-        tools.addView(onlyNew)
-        countText = TextView(this).apply { textSize = 12f }
-        tools.addView(countText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
-        tools.addView(Button(this, null, android.R.attr.buttonStyleSmall).apply {
-            text = "ぜんぶ選ぶ"
-            setOnClickListener {
-                for (row in shownRows) selected.add(row.id)
-                refreshList()
-            }
-        })
-        tools.addView(Button(this, null, android.R.attr.buttonStyleSmall).apply {
-            text = "外す"
-            setOnClickListener {
-                selected.clear()
-                refreshList()
-            }
-        })
-        column.addView(tools, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-
-        list = ListView(this).apply {
-            adapter = this@MainActivity.adapter
-            onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
-                val row = shownRows.getOrNull(position) ?: return@OnItemClickListener
-                if (!selected.remove(row.id)) selected.add(row.id)
-                refreshList()
-            }
-        }
-        column.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(6), pad, pad)
-        }
-        bottom.addView(TextView(this).apply {
-            text = "エンコードの設定"
-            textSize = 12f
-        })
-        presetSpinner = Spinner(this)
-        bottom.addView(presetSpinner, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        startButton = Button(this).apply {
-            text = "エンコード開始"
-            setOnClickListener { confirmStart() }
-        }
-        stopButton = Button(this).apply {
-            text = "中止"
-            setOnClickListener { confirmStop() }
-        }
-        buttons.addView(startButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f))
-        buttons.addView(stopButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        bottom.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        column.addView(bottom, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-
-        setContentView(column)
-        updateButtons()
-        askNotificationPermission()
-        if (!Prefs.isSet(this)) startActivity(Intent(this, SetupActivity::class.java))
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
-
-    private fun askNotificationPermission() {
+        onlyNew = Prefs.onlyNew(this)
+        buildUi()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 601)
         }
+        showTab(if (Prefs.isSet(this)) "rec" else "settings")
+        useLink(intent?.dataString)
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, MENU_RELOAD, 0, "読みなおす").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, MENU_LOG, 1, "ログ").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, MENU_SCAN, 2, "フォルダ・スキャン")
-        menu.add(0, MENU_SETUP, 3, "接続の設定")
-        menu.add(0, MENU_UPDATE, 4, "アプリの更新を確認")
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            MENU_RELOAD -> load()
-            MENU_LOG -> startActivity(Intent(this, LogActivity::class.java))
-            MENU_SCAN -> scanMenu()
-            MENU_SETUP -> startActivity(Intent(this, SetupActivity::class.java))
-            MENU_UPDATE -> checkUpdate()
-            else -> return super.onOptionsItemSelected(item)
-        }
-        return true
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        useLink(intent?.dataString)                // ほかの QR コードのアプリから、リンクで開かれたとき
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
-        load()
+        loadState()
+        if (tab == "log") loadLog()
     }
 
     override fun onPause() {
         resumed = false
-        handler.removeCallbacks(tick)
+        handler.removeCallbacks(stateTick)
+        handler.removeCallbacks(logTick)
         super.onPause()
     }
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
     // ------------------------------------------------------------------
-    // PC の状態を読む
+    // 部品
     // ------------------------------------------------------------------
-    private fun load() {
-        handler.removeCallbacks(tick)
-        if (!resumed) return
-        if (!Prefs.isSet(this)) {
-            header.text = "まだ、PC のアドレスと合言葉が入っていません。\n右上の ︙ →「接続の設定」から入れてください。"
-            return
+    private fun rounded(color: Int, radius: Int, stroke: Int = 0): GradientDrawable = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) setStroke(dp(1), stroke)
+    }
+
+    private fun styledButton(label: String, filled: Boolean, action: () -> Unit): Button = Button(this).apply {
+        text = label; isAllCaps = false; textSize = 14f; stateListAnimator = null
+        minHeight = dp(44); minimumHeight = dp(44); setPadding(dp(14), dp(8), dp(14), dp(8))
+        setTextColor(if (filled) 0xFFFFFFFF.toInt() else cPrimary)
+        val shape = if (filled) rounded(cPrimary, 8) else rounded(cCard, 8, cPrimary)
+        background = RippleDrawable(ColorStateList.valueOf(0x33000000), shape, null)
+        setOnClickListener { action() }
+    }
+
+    private fun primaryButton(label: String, action: () -> Unit) = styledButton(label, true, action)
+    private fun secondaryButton(label: String, action: () -> Unit) = styledButton(label, false, action)
+
+    private fun setEnabledLook(button: Button, enabled: Boolean) { button.isEnabled = enabled; button.alpha = if (enabled) 1f else 0.45f }
+
+    private fun label(text: String, size: Float = 14f, color: Int = cText, bold: Boolean = false): TextView = TextView(this).apply {
+        this.text = text; textSize = size; setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = rounded(cCard, 10, cLine)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+    }
+
+    private fun block(box: LinearLayout, view: View, top: Int = 10) {
+        box.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) })
+    }
+
+    private fun heading(box: LinearLayout, text: String) { block(box, label(text, 17f, cText, true), 14) }
+
+    private fun note(box: LinearLayout, text: String) { block(box, label(text, 13f, cSub), 6) }
+
+    private fun chip(text: String, color: Int): TextView = TextView(this).apply {
+        this.text = text; textSize = 12f; setTextColor(color); setTypeface(typeface, Typeface.BOLD)
+        background = rounded((color and 0x00FFFFFF) or 0x1F000000, 12)
+        setPadding(dp(10), dp(3), dp(10), dp(3))
+    }
+
+    private fun buttonRow(vararg buttons: Button): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        buttons.forEachIndexed { i, b ->
+            addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) leftMargin = dp(8) })
         }
-        if (loading) return
-        loading = true
-        Background.run({ Api.from(this).get("/api/state") }, { json ->
-            loading = false
-            apply(json)
-            if (resumed) handler.postDelayed(tick, INTERVAL_MS)
+    }
+
+    private fun page(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(2), dp(14), dp(16))
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun alert(title: String, message: String) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("閉じる", null).show()
+    }
+
+    // ------------------------------------------------------------------
+    // 画面の骨組み
+    // ------------------------------------------------------------------
+    private fun buildUi() {
+        window.statusBarColor = cPrimary
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(cBackground) }
+
+        val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(cPrimary); setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        header.addView(label("m2ts リモコン", 20f, 0xFFFFFFFF.toInt(), true))
+        root.addView(header)
+
+        val statusCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(cCard); setPadding(dp(16), dp(10), dp(16), dp(10)) }
+        val statusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        status = label("起動中…", 14f, cText)
+        stopButton = secondaryButton("中止") { confirmStop() }.apply { visibility = View.GONE }
+        statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        statusRow.addView(stopButton, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true; visibility = View.GONE; indeterminateTintList = ColorStateList.valueOf(cPrimary)
+        }
+        statusCard.addView(statusRow)
+        statusCard.addView(progressBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        root.addView(statusCard)
+        root.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(-1, dp(1)))
+
+        val pageViews = listOf(buildRecPage(), buildLogPage(), buildFolderPage(), buildSettingsPage())
+        pager = ViewPager(this).apply {
+            offscreenPageLimit = tabOrder.size      // 隣のページも作ったままにして、ずらしている途中でも中身が見えるようにする
+            adapter = object : PagerAdapter() {
+                override fun getCount(): Int = pageViews.size
+                override fun isViewFromObject(view: View, obj: Any): Boolean = view === obj
+                override fun instantiateItem(container: ViewGroup, position: Int): Any {
+                    val v = pageViews[position]
+                    (v.parent as? ViewGroup)?.removeView(v)
+                    container.addView(v)
+                    return v
+                }
+                override fun destroyItem(container: ViewGroup, position: Int, obj: Any) { container.removeView(obj as View) }
+            }
+            addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
+                override fun onPageSelected(position: Int) {
+                    val key = tabOrder[position]
+                    if (key != tab) {               // 指でずらして切りかえたとき
+                        hideKeyboard()
+                        tab = key; enterTab()
+                    }
+                }
+            })
+        }
+        root.addView(pager, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        actionBar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(cCard); setPadding(dp(14), dp(8), dp(14), dp(8)); visibility = View.GONE }
+        root.addView(actionBar)
+
+        root.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(-1, dp(1)))
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(cCard) }
+        for (key in tabOrder) {
+            val t = TextView(this).apply {
+                text = tabNames[key]; textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(14))
+                background = RippleDrawable(ColorStateList.valueOf(0x22000000), ColorDrawable(cCard), null)
+                setOnClickListener { showTab(key) }
+            }
+            tabViews[key] = t
+            tabs.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        root.addView(tabs)
+        setContentView(root)
+    }
+
+    private fun hideKeyboard() {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(pager.windowToken, 0)
+    }
+
+    private fun showTab(key: String) {
+        tab = key
+        val index = tabOrder.indexOf(key)
+        if (pager.currentItem != index) pager.setCurrentItem(index, true)
+        enterTab()
+    }
+
+    /** ページが切りかわったあと: タブの見た目と、下のボタンを合わせる。そのページに要るものを読みはじめる */
+    private fun enterTab() {
+        for ((key, view) in tabViews) {
+            val on = key == tab
+            view.setTextColor(if (on) cPrimary else cSub)
+            view.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+        }
+        updateAction()
+        handler.removeCallbacks(logTick)
+        if (tab == "log") loadLog()
+        if (tab == "folder" && browsePath == null && state != null) browse(state?.optString("folder") ?: "")
+    }
+
+    private fun setAction(button: Button?) {
+        actionBar.removeAllViews()
+        if (button == null) { actionBar.visibility = View.GONE; return }
+        actionBar.addView(button, LinearLayout.LayoutParams(-1, -2))
+        actionBar.visibility = View.VISIBLE
+    }
+
+    /** 下のボタン(そのページの、いちばん大事な操作) */
+    private fun updateAction() {
+        val current = state
+        val idle = current != null && !busy && !current.optBoolean("encoding") && !current.optBoolean("scanning")
+        when (tab) {
+            "rec" -> {
+                val waiting = allRows.count { it.preset.isNotEmpty() && it.id !in selected }
+                if (selected.isEmpty() && waiting == 0) { setAction(null); return }
+                val text = if (selected.isNotEmpty()) "選んだ ${selected.size} 件をエンコードする" else "設定済みの $waiting 件をエンコードする"
+                val button = primaryButton(text) { chooseAndStart() }
+                setEnabledLook(button, idle)
+                setAction(button)
+            }
+            "folder" -> {
+                val here = browseData?.optString("path") ?: ""
+                if (here.isEmpty()) { setAction(null); return }
+                val button = primaryButton("このフォルダをスキャンする") {
+                    send("/api/scan", JSONObject().put("folder", here).put("recursive", browseRecursive), "スキャンを始めました") {
+                        selected.clear(); showTab("rec")
+                    }
+                }
+                setEnabledLook(button, idle)
+                setAction(button)
+            }
+            else -> setAction(null)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // ページ: 録画
+    // ------------------------------------------------------------------
+    private fun buildRecPage(): View {
+        val top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(2), dp(14), dp(8)) }
+        recInfo = label("", 13f, cSub)
+        block(top, recInfo, 12)
+        onlyNewButton = secondaryButton("") {
+            onlyNew = !onlyNew
+            Prefs.setOnlyNew(this, onlyNew)
+            showRows()
+        }
+        selectAllButton = secondaryButton("") {
+            val all = shownRows.isNotEmpty() && shownRows.all { it.id in selected }
+            if (all) shownRows.forEach { selected.remove(it.id) } else shownRows.forEach { selected.add(it.id) }
+            refreshRows()
+        }
+        block(top, buttonRow(onlyNewButton, selectAllButton), 8)
+        recCount = label("", 13f, cSub)
+        block(top, recCount, 8)
+        recList = ListView(this).apply {
+            adapter = this@MainActivity.adapter
+            divider = ColorDrawable(0x00000000); dividerHeight = dp(8)
+            setPadding(dp(14), 0, dp(14), dp(16)); clipToPadding = false
+            selector = ColorDrawable(0x00000000)
+            cacheColorHint = 0x00000000
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(top)
+            addView(recList, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+    }
+
+    private fun showRows() {
+        shownRows = if (onlyNew) allRows.filter { !it.converted || it.preset.isNotEmpty() || it.id in selected } else allRows
+        refreshRows()
+    }
+
+    private fun refreshRows() {
+        adapter.notifyDataSetChanged()
+        onlyNewButton.text = if (onlyNew) "未変換だけ ✓" else "未変換だけ"
+        val all = shownRows.isNotEmpty() && shownRows.all { it.id in selected }
+        selectAllButton.text = if (all) "選択を解除" else "すべて選択(${shownRows.size} 件)"
+        setEnabledLook(selectAllButton, shownRows.isNotEmpty())
+        val waiting = allRows.count { it.preset.isNotEmpty() }
+        val parts = ArrayList<String>()
+        parts.add("${shownRows.size} 件")
+        if (selected.isNotEmpty()) parts.add("選択 ${selected.size} 件")
+        if (waiting > 0) parts.add("設定済み $waiting 件")
+        recCount.text = when {
+            state == null -> ""
+            allRows.isEmpty() -> "PC の一覧には、録画がありません。「フォルダ」で、録画のあるフォルダを選んでください。"
+            shownRows.isEmpty() -> "未変換の録画は、ありません(「未変換だけ」を外すと、ぜんぶ出ます)。"
+            else -> parts.joinToString(" ／ ")
+        }
+        updateAction()
+    }
+
+    private inner class RowAdapter : BaseAdapter() {
+        override fun getCount(): Int = shownRows.size
+        override fun getItem(position: Int): Any = shownRows[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val holder: Holder
+            val view: View
+            if (convertView == null) {
+                val box = CheckBox(this@MainActivity).apply {
+                    buttonTintList = ColorStateList.valueOf(cPrimary); isClickable = false; isFocusable = false
+                }
+                val title = label("", 15f, cText, true)
+                val sub = label("", 12f, cSub)
+                val chips = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(5), 0, 0) }
+                val texts = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(title); addView(sub); addView(chips)
+                }
+                view = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = RippleDrawable(ColorStateList.valueOf(0x22000000), rounded(cCard, 10, cLine), null)
+                    setPadding(dp(6), dp(10), dp(14), dp(10))
+                    addView(box)
+                    addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                holder = Holder(box, title, sub, chips)
+                view.tag = holder
+            } else {
+                view = convertView
+                holder = convertView.tag as Holder
+            }
+            val row = shownRows[position]
+            holder.box.isChecked = row.id in selected
+            holder.title.text = row.program.ifBlank { row.file }
+            holder.title.setTextColor(if (row.converted && row.preset.isEmpty()) cSub else cText)
+            val parts = ArrayList<String>()
+            if (row.date.isNotEmpty()) parts.add(row.date)
+            if (row.channel.isNotEmpty()) parts.add(row.channel)
+            if (row.program.isNotBlank()) parts.add(row.file)
+            holder.sub.text = parts.joinToString("  ")
+            holder.chips.removeAllViews()
+            val marks = ArrayList<Pair<String, Int>>()
+            when {
+                row.status == "エンコード中" -> marks.add("エンコード中" to cBusy)
+                row.status == "失敗" || row.status == "エラー" || row.status == "退避失敗" -> marks.add(row.status to cBad)
+                row.status.isNotEmpty() && row.status != "待機中" -> marks.add(row.status to cSub)
+            }
+            if (row.diag.isNotEmpty() && row.diag != "-") marks.add(("診断: " + row.diag) to (if (row.diag == "OK") cGood else if (row.diag.startsWith("失敗")) cBad else cWarn))
+            if (row.preset.isNotEmpty() && row.status != "エンコード中") marks.add("設定済み" to cWarn)
+            if (row.converted) marks.add("変換済み" to cGood)
+            holder.chips.visibility = if (marks.isEmpty()) View.GONE else View.VISIBLE
+            marks.forEachIndexed { i, (text, color) ->
+                holder.chips.addView(chip(text, color), LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) leftMargin = dp(6) })
+            }
+            view.setOnClickListener {
+                if (!selected.remove(row.id)) selected.add(row.id)
+                refreshRows()
+            }
+            return view
+        }
+    }
+
+    private class Holder(val box: CheckBox, val title: TextView, val sub: TextView, val chips: LinearLayout)
+
+    // ------------------------------------------------------------------
+    // ページ: ログ
+    // ------------------------------------------------------------------
+    private fun buildLogPage(): View {
+        val box = page()
+        resultCard = card().apply { visibility = View.GONE }
+        resultCard.addView(label("前回のエンコードの結果", 13f, cWarn, true))
+        resultText = label("", 14f, cText).apply { setPadding(0, dp(6), 0, 0) }
+        resultCard.addView(resultText)
+        block(box, resultCard, 12)
+        heading(box, "PC のログ")
+        logText = TextView(this).apply {
+            typeface = Typeface.MONOSPACE; textSize = 11f; setTextColor(cText); setTextIsSelectable(true)
+            text = "(このページを開いている間、PC のログを読みこみます)"
+        }
+        block(box, card().apply { addView(logText) }, 8)
+        logScroll = ScrollView(this).apply { addView(box) }
+        return logScroll
+    }
+
+    private fun loadLog() {
+        handler.removeCallbacks(logTick)
+        if (!resumed || tab != "log" || loadingLog || !Prefs.isSet(this)) return
+        loadingLog = true
+        val from = logAfter
+        Background.run({ Api.from(this).get("/api/log?after=$from") }, { json ->
+            loadingLog = false
+            val seq = json.optInt("seq")
+            if (seq < logAfter) {                  // PC の側で、アプリが起動しなおされた: 最初から読みなおす
+                logAfter = 0
+                logBuffer.setLength(0)
+            } else {
+                val lines = json.optJSONArray("lines")
+                val atBottom = logScroll.scrollY + logScroll.height >= logScroll.getChildAt(0).height - dp(60)
+                if (lines != null && lines.length() > 0) {
+                    for (i in 0 until lines.length()) logBuffer.append(lines.optString(i)).append('\n')
+                    if (logBuffer.length > LOG_MAX_CHARS) logBuffer.delete(0, logBuffer.length - LOG_MAX_CHARS)
+                    logText.text = logBuffer
+                    if (atBottom) logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+                } else if (logBuffer.isEmpty()) {
+                    logText.text = "(まだ、ログはありません)"
+                }
+                logAfter = seq
+            }
+            if (resumed && tab == "log") handler.postDelayed(logTick, LOG_INTERVAL_MS)
         }, { message ->
-            loading = false
-            state = null
-            header.text = message
-            header.setTextColor(Color.rgb(0xB0, 0x30, 0x20))
-            updateButtons()
-            if (resumed) handler.postDelayed(tick, INTERVAL_MS * 2)
+            loadingLog = false
+            if (logBuffer.isEmpty()) logText.text = message
+            if (resumed && tab == "log") handler.postDelayed(logTick, LOG_INTERVAL_MS * 2)
         })
     }
 
-    private fun apply(json: JSONObject) {
-        state = json
+    // ------------------------------------------------------------------
+    // ページ: フォルダ
+    // ------------------------------------------------------------------
+    private fun buildFolderPage(): View {
+        folderBox = page()
+        renderFolder()
+        return ScrollView(this).apply { addView(folderBox) }
+    }
+
+    private fun browse(path: String) {
+        if (browseLoading) return
+        browseLoading = true
+        browsePath = path
+        renderFolder()
+        Background.run({ Api.from(this).get("/api/folders?path=" + Api.encode(path)) }, { json ->
+            browseLoading = false
+            browseData = json
+            browsePath = json.optString("path")
+            renderFolder()
+            updateAction()
+        }, { message ->
+            browseLoading = false
+            toast(message)
+            if (path.isNotEmpty() && browseData == null) browse("") else renderFolder()      // 開けなかったら、ドライブの一覧から
+        })
+    }
+
+    private fun renderFolder() {
+        val box = folderBox
+        box.removeAllViews()
+        val current = state
+        heading(box, "いまの対象フォルダ")
+        block(box, card().apply {
+            addView(label(current?.optString("folder")?.ifBlank { "(まだ、分かりません)" } ?: "(PC につながっていません)", 14f, cText, true))
+            if (current?.optBoolean("recursive") == true) addView(label("サブフォルダも検索する", 12f, cSub))
+        }, 8)
+        val rescan = secondaryButton("いまのフォルダを、スキャンしなおす") { send("/api/scan", JSONObject(), "スキャンを始めました") { showTab("rec") } }
+        setEnabledLook(rescan, current != null && !busy && !current.optBoolean("encoding") && !current.optBoolean("scanning"))
+        block(box, rescan, 8)
+
+        heading(box, "別のフォルダを選ぶ")
+        val data = browseData
+        if (data == null) {
+            note(box, if (browseLoading) "読みこんでいます…" else "PC につながると、ここに PC のフォルダが出ます。")
+            return
+        }
+        val here = data.optString("path")
+        note(box, if (here.isEmpty()) "ドライブを選んでください。" else here)
+        block(box, CheckBox(this).apply {
+            text = "サブフォルダも検索する"; isChecked = browseRecursive; buttonTintList = ColorStateList.valueOf(cPrimary); setTextColor(cText)
+            setOnCheckedChangeListener { _, checked -> browseRecursive = checked }
+        }, 6)
+        if (here.isNotEmpty()) {
+            block(box, secondaryButton("↑ 上のフォルダ") { browse(data.optString("parent")) }, 8)
+        }
+        if (browseLoading) { note(box, "読みこんでいます…"); return }
+        val folders = data.optJSONArray("folders") ?: JSONArray()
+        if (folders.length() == 0) note(box, "この中に、フォルダはありません。")
+        for (i in 0 until minOf(folders.length(), FOLDERS_SHOWN)) {
+            val item = folders.optJSONObject(i) ?: continue
+            block(box, card().apply {
+                addView(label("📁 " + item.optString("name"), 15f, cText, true))
+                background = RippleDrawable(ColorStateList.valueOf(0x22000000), rounded(cCard, 10, cLine), null)
+                setOnClickListener { browse(item.optString("path")) }
+            }, 8)
+        }
+        if (folders.length() > FOLDERS_SHOWN) note(box, "フォルダが多いので、はじめの $FOLDERS_SHOWN 件だけ出しています。")
+        if (here.isNotEmpty()) note(box, "スキャンするフォルダを開いて、下の「このフォルダをスキャンする」を押します。")
+    }
+
+    // ------------------------------------------------------------------
+    // ページ: 設定
+    // ------------------------------------------------------------------
+    private fun buildSettingsPage(): View {
+        val box = page()
+        heading(box, "PC とつなぐ")
+        note(box, "PC の m2ts-encoder で、「ツール」→「プラグイン」→「スマホから操作する...」を開くと、QR コードが出ます。スマホと PC の両方で、Tailscale をつないでおいてください。")
+        block(box, primaryButton("QR コードを読み取る") { startActivityForResult(Intent(this, ScanActivity::class.java), REQUEST_SCAN) }, 10)
+
+        val manual = card()
+        manual.addView(label("手で入れる", 13f, cSub, true))
+        fun field(hint: String, value: String, type: Int) = EditText(this).apply {
+            this.hint = hint; setText(value); inputType = type; setSingleLine(); textSize = 15f
+            backgroundTintList = ColorStateList.valueOf(cPrimary)
+        }
+        addressEdit = field("PC のアドレス(例: 100.101.102.103:8722)", Prefs.address(this), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        codeEdit = field("合言葉(例: ABCD-EFGH-JKLM)", Prefs.code(this),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        manual.addView(addressEdit, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        manual.addView(codeEdit, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        testButton = secondaryButton("つないでみて、保存する") { testConnection() }
+        manual.addView(testButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        setupResult = label("", 13f, cSub).apply { visibility = View.GONE }
+        manual.addView(setupResult, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        block(box, manual, 12)
+
+        heading(box, "このアプリ")
+        val mine = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
+        block(box, card().apply {
+            addView(label("m2ts リモコン $mine", 14f, cText, true))
+            addView(label("PC の m2ts-encoder を、外から操作するアプリです。", 12f, cSub))
+            addView(secondaryButton("アプリの更新を確認") { checkUpdate(mine) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }, 8)
+        return ScrollView(this).apply { addView(box) }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_SCAN && resultCode == RESULT_OK) useLink(data?.getStringExtra(ScanActivity.EXTRA_TEXT))
+    }
+
+    /** QR コードから読み取ったものを欄に入れて、そのままつないでみる */
+    private fun useLink(text: String?) {
+        val found = parseLink(text) ?: return
+        showTab("settings")
+        addressEdit.setText(found.first)
+        codeEdit.setText(found.second)
+        testConnection()
+    }
+
+    private fun testConnection() {
+        val address = addressEdit.text.toString().trim()
+        val code = codeEdit.text.toString().trim()
+        setupResult.visibility = View.VISIBLE
+        if (address.isEmpty() || code.isEmpty()) {
+            setupResult.setTextColor(cBad)
+            setupResult.text = "アドレスと合言葉を、両方入れてください。"
+            return
+        }
+        hideKeyboard()
+        setEnabledLook(testButton, false)
+        setupResult.setTextColor(cSub)
+        setupResult.text = "つないでいます…"
+        Background.run({ Api(address, code).get("/api/state") }, { json ->
+            Prefs.save(this, address, code)
+            setEnabledLook(testButton, true)
+            setupResult.setTextColor(cGood)
+            setupResult.text = "つながりました。保存しました。\nPC: ${json.optString("pc")} ／ m2ts-encoder ${json.optString("app")}"
+            logAfter = 0; logBuffer.setLength(0); browsePath = null; browseData = null; selected.clear()
+            applyState(json)
+            showTab("rec")
+        }, { message ->
+            setEnabledLook(testButton, true)
+            setupResult.setTextColor(cBad)
+            setupResult.text = "つながりませんでした(保存していません)。\n$message"
+        })
+    }
+
+    // ------------------------------------------------------------------
+    // PC の状態
+    // ------------------------------------------------------------------
+    private fun loadState() {
+        handler.removeCallbacks(stateTick)
+        if (!resumed) return
+        if (!Prefs.isSet(this)) {
+            state = null; problem = null
+            showStatus()
+            return
+        }
+        if (loadingState) return
+        loadingState = true
+        Background.run({ Api.from(this).get("/api/state") }, { json ->
+            loadingState = false
+            applyState(json)
+            if (resumed) handler.postDelayed(stateTick, STATE_INTERVAL_MS)
+        }, { message ->
+            loadingState = false
+            state = null; problem = message
+            showStatus()
+            updateAction()
+            if (resumed) handler.postDelayed(stateTick, STATE_INTERVAL_MS * 2)
+        })
+    }
+
+    private fun applyState(json: JSONObject) {
+        val first = state == null
+        val folderChanged = state?.optString("folder") != json.optString("folder")
+        state = json; problem = null
         val rows = ArrayList<Row>()
-        val array: JSONArray = json.optJSONArray("rows") ?: JSONArray()
+        val array = json.optJSONArray("rows") ?: JSONArray()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             rows.add(Row(item))
         }
         allRows = rows
-        val known = rows.map { it.id }.toSet()
-        selected.retainAll(known)
-
+        selected.retainAll(rows.map { it.id }.toSet())
         val names = ArrayList<String>()
         val presetArray = json.optJSONArray("presets") ?: JSONArray()
         for (i in 0 until presetArray.length()) names.add(presetArray.optString(i))
-        if (names != presets) {
-            val before = (presetSpinner.selectedItem as? String) ?: Prefs.lastPreset(this)
-            presets = names
-            presetSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, names).apply {
-                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            }
-            val index = names.indexOf(before)
-            if (index >= 0) presetSpinner.setSelection(index)
-        }
+        presets = names
 
-        val lines = StringBuilder()
-        lines.append(json.optString("pc")).append(" / m2ts-encoder ").append(json.optString("app")).append('\n')
-        lines.append("フォルダ: ").append(json.optString("folder"))
-        if (json.optBoolean("recursive")) lines.append("(サブフォルダも)")
-        lines.append('\n')
-        when {
-            json.optBoolean("stopping") -> lines.append("中止しています(いまのファイルが終わるまで)")
-            json.optBoolean("encoding") -> lines.append("▶ ").append(json.optString("status"))
-            json.optBoolean("scanning") -> lines.append("スキャン中: ").append(json.optString("status"))
-            else -> lines.append(json.optString("status"))
-        }
-        header.text = lines
-        header.setTextColor(if (json.optBoolean("encoding")) Color.rgb(0x00, 0x50, 0xC8) else Color.DKGRAY)
-
+        val info = StringBuilder(json.optString("folder"))
+        if (json.optBoolean("recursive")) info.append("(サブフォルダも)")
+        recInfo.text = info
+        showStatus()
         showRows()
-        updateButtons()
+        if (first || folderChanged) {
+            renderFolder()
+            if (tab == "folder" && browsePath == null) browse(json.optString("folder"))
+        }
+
+        val result = json.optJSONObject("result")
+        if (result != null) {
+            val names2 = result.optJSONArray("failed_names")
+            val text = StringBuilder(resultText(result))
+            if (names2 != null && names2.length() > 0) {
+                text.append("\n失敗: ")
+                for (i in 0 until names2.length()) { if (i > 0) text.append("、"); text.append(names2.optString(i)) }
+            }
+            resultText.text = text
+            resultCard.visibility = View.VISIBLE
+        }
         if (json.optBoolean("encoding")) {
             WatchService.start(this)
-        } else if (WatchService.notifyResult(this, json)) {
-            val result = json.optJSONObject("result")
-            if (result != null) Toast.makeText(this, "エンコードが" + resultText(result), Toast.LENGTH_LONG).show()
+        } else if (result != null && WatchService.notifyResult(this, json)) {
+            Toast.makeText(this, "エンコードが" + resultText(result), Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun showRows() {
-        shownRows = if (onlyNew.isChecked) allRows.filter { !it.converted || it.preset.isNotEmpty() || it.id in selected } else allRows
-        refreshList()
-    }
-
-    private fun refreshList() {
-        adapter.notifyDataSetChanged()
-        val waiting = allRows.count { it.preset.isNotEmpty() }
-        countText.text = "${shownRows.size} 件(選択 ${selected.size}" + (if (waiting > 0) " / 設定済み $waiting" else "") + ")"
-        updateButtons()
-    }
-
-    private fun updateButtons() {
+    /** 上の状態の欄 */
+    private fun showStatus() {
         val current = state
         val encoding = current?.optBoolean("encoding") ?: false
         val scanning = current?.optBoolean("scanning") ?: false
-        val waiting = allRows.any { it.preset.isNotEmpty() }
-        startButton.isEnabled = current != null && !busy && !encoding && !scanning && (selected.isNotEmpty() || waiting)
-        stopButton.isEnabled = current != null && !busy && encoding && !(current.optBoolean("stopping"))
-        startButton.text = if (selected.isNotEmpty()) "選んだ ${selected.size} 件をエンコード開始" else "エンコード開始"
+        when {
+            current != null -> {
+                val pc = current.optString("pc")
+                val text = current.optString("status")
+                status.setTextColor(cText)
+                status.text = when {
+                    current.optBoolean("stopping") -> "$pc ／ 中止しています(いまのファイルが終わるまで)"
+                    encoding -> "$pc ／ エンコード中: $text"
+                    scanning -> "$pc ／ スキャン中: $text"
+                    else -> "$pc ／ $text"
+                }
+            }
+            problem != null -> { status.setTextColor(cBad); status.text = problem }
+            else -> { status.setTextColor(cText); status.text = "まだ、PC とつないでいません。「設定」で、QR コードを読み取ってください。" }
+        }
+        stopButton.visibility = if (encoding) View.VISIBLE else View.GONE
+        setEnabledLook(stopButton, encoding && !busy && current?.optBoolean("stopping") != true)
+        progressBar.visibility = if (encoding || scanning) View.VISIBLE else View.GONE
     }
 
     // ------------------------------------------------------------------
@@ -310,46 +782,59 @@ class MainActivity : Activity() {
     private fun send(path: String, body: JSONObject, doneMessage: String, after: (() -> Unit)? = null) {
         if (busy) return
         busy = true
-        updateButtons()
+        updateAction(); showStatus()
         Background.run({ Api.from(this).post(path, body) }, {
             busy = false
-            Toast.makeText(this, doneMessage, Toast.LENGTH_SHORT).show()
+            toast(doneMessage)
             after?.invoke()
-            load()
+            loadState()
         }, { message ->
             busy = false
-            updateButtons()
-            AlertDialog.Builder(this).setTitle("できませんでした").setMessage(message).setPositiveButton("閉じる", null).show()
-            load()
+            updateAction(); showStatus()
+            alert("できませんでした", message)
+            loadState()
         })
     }
 
-    private fun confirmStart() {
-        val preset = presetSpinner.selectedItem as? String
+    /** エンコードの設定を選んで、始める */
+    private fun chooseAndStart() {
         val ids = selected.toList()
         val already = allRows.count { it.preset.isNotEmpty() && it.id !in selected }
-        val message = StringBuilder()
-        val body = JSONObject()
-        if (ids.isNotEmpty()) {
-            if (preset.isNullOrEmpty()) {
-                Toast.makeText(this, "エンコードの設定を選んでください", Toast.LENGTH_SHORT).show()
-                return
-            }
-            val again = allRows.count { it.id in selected && it.converted }
-            message.append("選んだ ${ids.size} 件を、\n「$preset」\nでエンコードします。")
-            if (again > 0) message.append("\n\n※ このうち $again 件は、変換済みです(もう一度エンコードします)。")
-            if (already > 0) message.append("\n\nPC で、すでに設定を割り当ててある $already 件も、いっしょに始まります。")
-            body.put("ids", JSONArray(ids)).put("preset", preset)
-        } else {
-            message.append("PC で、すでに設定を割り当ててある $already 件を、エンコードします。")
+        if (ids.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("エンコードを始めますか")
+                .setMessage("PC で、すでに設定を割り当ててある $already 件を、エンコードします。")
+                .setNegativeButton("やめる", null)
+                .setPositiveButton("始める") { _, _ -> send("/api/start", JSONObject(), "エンコードを始めました") }
+                .show()
+            return
         }
+        if (presets.isEmpty()) { toast("PC に、エンコードの設定がありません"); return }
+        val again = allRows.count { it.id in selected && it.converted }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val notes = ArrayList<String>()
+        if (again > 0) notes.add("このうち $again 件は、変換済みです(もう一度エンコードします)。")
+        if (already > 0) notes.add("PC で、すでに設定を割り当ててある $already 件も、いっしょに始まります。")
+        if (notes.isNotEmpty()) box.addView(label(notes.joinToString("\n"), 13f, cWarn))
+        box.addView(label("エンコードの設定", 13f, cSub, true).apply { setPadding(0, dp(10), 0, dp(2)) })
+        val group = RadioGroup(this)
+        val last = Prefs.lastPreset(this)
+        presets.forEachIndexed { i, name ->
+            group.addView(RadioButton(this).apply {
+                id = i + 1; text = name; textSize = 14f; setTextColor(cText); buttonTintList = ColorStateList.valueOf(cPrimary)
+                setPadding(dp(4), dp(8), 0, dp(8))
+            })
+        }
+        group.check((presets.indexOf(last).takeIf { it >= 0 } ?: 0) + 1)
+        box.addView(group)
         AlertDialog.Builder(this)
-            .setTitle("エンコードを始めますか")
-            .setMessage(message)
+            .setTitle("選んだ ${ids.size} 件をエンコード")
+            .setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton("やめる", null)
             .setPositiveButton("始める") { _, _ ->
-                if (!preset.isNullOrEmpty()) Prefs.setLastPreset(this, preset)
-                send("/api/start", body, "エンコードを始めました") { selected.clear() }
+                val preset = presets.getOrNull(group.checkedRadioButtonId - 1) ?: return@setPositiveButton
+                Prefs.setLastPreset(this, preset)
+                send("/api/start", JSONObject().put("ids", JSONArray(ids)).put("preset", preset), "エンコードを始めました") { selected.clear() }
             }
             .show()
     }
@@ -361,88 +846,6 @@ class MainActivity : Activity() {
             .setNegativeButton("続ける", null)
             .setPositiveButton("中止する") { _, _ -> send("/api/stop", JSONObject(), "中止を頼みました") }
             .show()
-    }
-
-    // ------------------------------------------------------------------
-    // フォルダ・スキャン
-    // ------------------------------------------------------------------
-    private fun scanMenu() {
-        val current = state
-        if (current == null) {
-            Toast.makeText(this, "PC につながっていません", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val folder = current.optString("folder")
-        AlertDialog.Builder(this)
-            .setTitle("フォルダ・スキャン")
-            .setItems(arrayOf("いまのフォルダを、スキャンしなおす", "別のフォルダを選ぶ...")) { _, which ->
-                if (which == 0) {
-                    send("/api/scan", JSONObject(), "スキャンを始めました")
-                } else {
-                    pickFolder(folder)
-                }
-            }
-            .setNegativeButton("やめる", null)
-            .show()
-    }
-
-    private fun pickFolder(path: String) {
-        Background.run({ Api.from(this).get("/api/folders?path=" + Api.encode(path)) }, { json ->
-            showFolder(json)
-        }, { message ->
-            if (path.isNotEmpty()) {
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                pickFolder("")                       // 開けなかったら、ドライブの一覧から
-            } else {
-                AlertDialog.Builder(this).setTitle("できませんでした").setMessage(message).setPositiveButton("閉じる", null).show()
-            }
-        })
-    }
-
-    private fun showFolder(json: JSONObject) {
-        val here = json.optString("path")
-        val parent = json.optString("parent")
-        val folders = json.optJSONArray("folders") ?: JSONArray()
-        val labels = ArrayList<String>()
-        val targets = ArrayList<String>()
-        if (here.isNotEmpty()) {
-            labels.add("↑ 1つ上へ")
-            targets.add(parent)                      // 空 = ドライブの一覧
-        }
-        for (i in 0 until folders.length()) {
-            val item = folders.optJSONObject(i) ?: continue
-            labels.add("📁 " + item.optString("name"))
-            targets.add(item.optString("path"))
-        }
-        val recursive = CheckBox(this).apply {
-            text = "サブフォルダも検索する"
-            isChecked = state?.optBoolean("recursive") ?: false
-        }
-        val listView = ListView(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, labels)
-        }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(4), dp(16), 0)
-            addView(recursive)
-            addView(listView, LinearLayout.LayoutParams(MATCH_PARENT, dp(320)))
-        }
-        val builder = AlertDialog.Builder(this)
-            .setTitle(if (here.isEmpty()) "ドライブを選ぶ" else here)
-            .setView(column)
-            .setNegativeButton("やめる", null)
-        if (here.isNotEmpty()) {
-            builder.setPositiveButton("ここをスキャン") { _, _ ->
-                val body = JSONObject().put("folder", here).put("recursive", recursive.isChecked)
-                send("/api/scan", body, "スキャンを始めました") { selected.clear() }
-            }
-        }
-        val dialog = builder.create()
-        listView.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
-            dialog.dismiss()
-            pickFolder(targets[position])
-        }
-        dialog.show()
     }
 
     // ------------------------------------------------------------------
@@ -461,13 +864,8 @@ class MainActivity : Activity() {
         return false
     }
 
-    private fun checkUpdate() {
-        val mine = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
-        } catch (e: Exception) {
-            "0"
-        }
-        Toast.makeText(this, "確かめています...", Toast.LENGTH_SHORT).show()
+    private fun checkUpdate(mine: String) {
+        toast("確かめています…")
         Background.run({
             val connection = URL(RELEASES_API).openConnection() as HttpURLConnection
             try {
@@ -494,7 +892,7 @@ class MainActivity : Activity() {
         }, { release ->
             val latest = release.optString("tag_name").removePrefix(TAG_PREFIX)
             if (latest.isEmpty() || !isNewer(latest, mine)) {
-                AlertDialog.Builder(this).setMessage("いまの版($mine)が、最新です。").setPositiveButton("閉じる", null).show()
+                alert("アプリの更新", "いまの版($mine)が、最新です。")
             } else {
                 AlertDialog.Builder(this)
                     .setTitle("新しい版があります")
@@ -504,75 +902,11 @@ class MainActivity : Activity() {
                         try {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.optString("html_url"))))
                         } catch (e: Exception) {
-                            Toast.makeText(this, "ブラウザを開けませんでした", Toast.LENGTH_SHORT).show()
+                            toast("ブラウザを開けませんでした")
                         }
                     }
                     .show()
             }
-        }, { message ->
-            AlertDialog.Builder(this).setMessage(message).setPositiveButton("閉じる", null).show()
-        })
+        }, { message -> alert("アプリの更新", message) })
     }
-
-    // ------------------------------------------------------------------
-    // 一覧の1行
-    // ------------------------------------------------------------------
-    private inner class RowAdapter : BaseAdapter() {
-        override fun getCount(): Int = shownRows.size
-        override fun getItem(position: Int): Any = shownRows[position]
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val holder: Holder
-            val view: View
-            if (convertView == null) {
-                val check = CheckBox(this@MainActivity).apply {
-                    isClickable = false
-                    isFocusable = false
-                }
-                val title = TextView(this@MainActivity).apply { textSize = 15f }
-                val sub = TextView(this@MainActivity).apply { textSize = 12f }
-                val texts = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(title)
-                    addView(sub)
-                }
-                view = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(7), dp(10), dp(7))
-                    addView(check)
-                    addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                }
-                holder = Holder(check, title, sub)
-                view.tag = holder
-            } else {
-                view = convertView
-                holder = convertView.tag as Holder
-            }
-            val row = shownRows[position]
-            holder.check.isChecked = row.id in selected
-            holder.title.text = (if (row.converted) "〇 " else "") + row.program.ifBlank { row.file }
-            val parts = ArrayList<String>()
-            if (row.channel.isNotEmpty()) parts.add(row.channel)
-            if (row.date.isNotEmpty()) parts.add(row.date)
-            if (row.program.isNotBlank()) parts.add(row.file)
-            val second = ArrayList<String>()
-            if (row.status.isNotEmpty() && row.status != "待機中") second.add(row.status)
-            if (row.diag.isNotEmpty() && row.diag != "-") second.add("診断: " + row.diag)
-            if (row.preset.isNotEmpty()) second.add("設定済み")
-            holder.sub.text = parts.joinToString(" / ") + (if (second.isNotEmpty()) "\n" + second.joinToString(" / ") else "")
-            holder.title.setTextColor(
-                when {
-                    row.status == "エンコード中" -> Color.rgb(0x00, 0x50, 0xC8)
-                    row.status == "失敗" || row.status == "エラー" || row.diag.startsWith("失敗") -> Color.rgb(0xB0, 0x30, 0x20)
-                    row.converted -> Color.GRAY
-                    else -> Color.BLACK
-                }
-            )
-            return view
-        }
-    }
-
-    private class Holder(val check: CheckBox, val title: TextView, val sub: TextView)
 }

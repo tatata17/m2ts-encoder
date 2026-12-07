@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.hardware.Camera
 import android.os.Bundle
 import android.view.Gravity
-import android.view.MenuItem
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -45,8 +44,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback 
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "QR コードを読み取る"
-        actionBar?.setDisplayHomeAsUpEnabled(true)
+        window.statusBarColor = Color.BLACK
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
         surface = SurfaceView(this)
@@ -74,7 +72,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback 
         if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
-            message.text = "カメラを使う許可が、ありません。\n許可するか、前の画面で、アドレスと合言葉を手で入れてください。"
+            message.text = "カメラを使う許可が、ありません。\n許可するか、「設定」で、アドレスと合言葉を手で入れてください。"
         }
     }
 
@@ -134,7 +132,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback 
             opened.startPreview()
         } catch (e: Exception) {
             stopCamera()
-            message.text = "カメラを使えませんでした。\n前の画面で、アドレスと合言葉を手で入れてください。"
+            message.text = "カメラを使えませんでした。\n戻って、「設定」で、アドレスと合言葉を手で入れてください。"
         }
     }
 
@@ -188,7 +186,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback 
 
     private fun found(text: String) {
         if (finished) return
-        if (SetupActivity.parseLink(text) == null) {
+        if (parseLink(text) == null) {
             message.text = "これは、m2ts リモコン用の QR コードでは、ないようです。\nPC の「スマホから操作する」の画面の QR コードを、写してください。"
             return
         }
@@ -198,11 +196,4 @@ class ScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback 
         finish()
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId == android.R.id.home) {
-            finish()
-            return true
-        }
-        return super.onOptionsItemSelected(item)
-    }
 }
