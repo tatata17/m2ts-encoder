@@ -161,6 +161,30 @@ UI_THEME_ORDER = ["light_blue", "light_green", "dark", "universal", UI_THEME_CLA
 _ui_state = {"key": UI_THEME_CLASSIC, "native": None, "images": {}, "bound": False, "bold": None}
 
 
+FOLDER_HISTORY_SETTING = "folder_history"       # これまでに使った対象フォルダ(改行で区切る。新しいものが先)
+FOLDER_HISTORY_MAX = 12
+FOLDER_HISTORY_CLEAR = "(履歴を消す)"
+
+
+def parse_folder_history(text) -> List[str]:
+    """設定に入っている対象フォルダの履歴を、一覧にする。形がおかしければ、空"""
+    if not isinstance(text, str):
+        return []
+    result: List[str] = []
+    for line in text.split("\n"):
+        line = line.strip()
+        if line and all(os.path.normcase(line) != os.path.normcase(x) for x in result):
+            result.append(line)
+    return result[:FOLDER_HISTORY_MAX]
+
+
+def add_folder_history(history: List[str], folder: str) -> List[str]:
+    """folder を、履歴の先頭に入れる(同じフォルダが前からあれば、そちらは消す。多すぎる分は、古いものから捨てる)"""
+    folder = os.path.normpath(folder)
+    rest = [x for x in history if os.path.normcase(os.path.normpath(x)) != os.path.normcase(folder)]
+    return ([folder] + rest)[:FOLDER_HISTORY_MAX]
+
+
 def normalize_ui_theme(value) -> str:
     """設定に入っている見た目の名前を、使える名前にする(知らない名前や、形のおかしい値は、はじめの設定に)"""
     return value if isinstance(value, str) and value in UI_THEMES else UI_THEME_DEFAULT
@@ -3776,7 +3800,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.07.1"
+APP_VERSION = "2026.12.07.2"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -6640,7 +6664,7 @@ class PluginUpdateWindow(tk.Toplevel):
         ttk.Label(
             self, padding=(10, 10, 10, 4), wraplength=940, justify="left",
             text="プラグインの置き場所にある一覧と、いま入っているプラグインを見くらべます(インターネットへの接続が必要です)。"
-                 "新しい版は、アプリを起動しなおすと動きだします。置きかえる前のファイルは「名前.py.bak」として残ります。"
+                 "入れたものは、その場で読みこむので、すぐ使えます。置きかえる前のファイルは「名前.py.bak」として残ります。"
                  "一覧に載っていないプラグインには、さわりません。",
         ).pack(fill=tk.X)
         mid = ttk.Frame(self, padding=(10, 4))
@@ -6727,7 +6751,7 @@ class PluginUpdateWindow(tk.Toplevel):
         if missing:
             text += f"  /  まだ入れていないもの: {missing} 本(選んで「選んだものを入れる」で入れられます)"
         if self.changed:
-            text += "  /  入れたものは、アプリを起動しなおすと動きだします"
+            text += "  /  入れたものは、すぐ使えます"
         self.status_var.set(text)
 
     # ---- 入れる
@@ -6810,9 +6834,21 @@ class PluginUpdateWindow(tk.Toplevel):
             pass   # 起動しなおしで、画面がもう無い
 
     def _offer_restart(self, done: int):
+        """入れたあと: その場で読みこみなおす。処理中などで読みこみなおせないものがあるときだけ、起動しなおしをすすめる"""
+        result = self.app._reload_plugins()
+        waiting = result["busy"] + result["restart"]
+        if not waiting:
+            text = f"{done} 本を入れました。起動しなおさなくても、すぐ使えます。"
+            if result["failed"]:
+                text += "\n\n読みこめなかったもの(理由は、ログにあります): " + "、".join(result["failed"])
+            messagebox.showinfo("プラグインを更新", text, parent=self)
+            return
+        reason = "処理中の画面がある" if result["busy"] else "止める処理に失敗した"
         if messagebox.askyesno(
                 "プラグインを更新",
-                f"{done} 本を入れました。新しい版は、アプリを起動しなおすと動きだします。\n\nいま、起動しなおしますか?", parent=self):
+                f"{done} 本を入れました。\n\n次のものは、{reason}ので、まだ前の版のままです:\n" + "、".join(waiting)
+                + "\n\nアプリを起動しなおすと、新しい版になります(処理が終わってから「ツール」→「プラグインを読みこみなおす」でも、なります)。"
+                  "\nいま、起動しなおしますか?", parent=self):
             self.app._restart_from_menu()
 
     def _close(self):
@@ -8328,6 +8364,9 @@ class PluginHost:
         self._owner = ""  # いま register() を実行中のプラグインの名前(登録の持ち主として記録する)
         self._menu_items: List[Tuple[str, str]] = []                      # (持ち主, メニューの表示名)
         self._commands: Dict[str, object] = {}                            # メニューの表示名 → プラグインが渡した command
+        self._runs: Dict[str, object] = {}                                # メニューの表示名 → メニューから呼ぶもの
+        self._opened: Dict[str, list] = {}                                # メニューの表示名 → 別のウインドウとして開いた画面
+        self._modules: Dict[str, object] = {}                             # プラグインの名前 → 読みこんだモジュール
         self._scan_extensions: List[dict] = []                            # {"owner","ext","var","check"}
         self._info_providers: List[Tuple[str, object]] = []               # (持ち主, fn)
         self._output_name_fallbacks: List[Tuple[str, object]] = []        # (持ち主, fn)
@@ -8375,13 +8414,55 @@ class PluginHost:
             if getattr(app, "plugin_hub_var", None) is not None and app.plugin_hub_var.get():
                 app._open_plugin_hub(label)      # 「プラグインの画面」の中に開く
                 return
+            before = set(app.winfo_children())
             try:
                 command()
             except Exception as e:  # プラグインの中の失敗で、本体を止めない
                 self.log(f"[プラグイン] {owner}: 「{label}」でエラーになりました: {type(e).__name__}: {e}")
+            try:                                 # 開いた画面を覚えておく(読みこみなおすときに、閉じるため)
+                new = [w for w in app.winfo_children() if w not in before and w.winfo_class() == "Toplevel"]
+                self._opened[label] = [w for w in self._opened.get(label, []) if w.winfo_exists()] + new
+            except Exception:
+                pass
         self._plugin_menu().add_command(label=label, command=run)
         self._menu_items.append((owner, label))
         self._commands[label] = command
+        self._runs[label] = run
+
+    def _owner_windows(self, owner: str) -> list:
+        """owner のプラグインが、いま開いている画面(プラグインの画面の中のものと、別のウインドウのもの)"""
+        windows = []
+        hub = getattr(self._real_app, "_plugin_hub", None)
+        for item_owner, label in self._menu_items:
+            if item_owner != owner:
+                continue
+            candidates = list(self._opened.get(label, []))
+            if hub is not None:
+                candidates.append(getattr(hub, "windows", {}).get(label))
+            for window in candidates:
+                try:
+                    if window is not None and window.winfo_exists() and window not in windows:
+                        windows.append(window)
+                except Exception:
+                    pass
+        return windows
+
+    def _rebuild_menu(self) -> None:
+        """「プラグイン」のメニューの項目を、プラグインの名前の順に並べなおす(読みこみなおしたものが、下に回らないように)"""
+        menu = getattr(self._real_app, "plugin_menu", None)
+        if menu is None or not self._menu_items:
+            return
+        ordered = sorted(self._menu_items, key=lambda item: item[0])          # 同じプラグインの中は、足した順のまま
+        if ordered == self._menu_items:
+            return
+        for _owner, label in self._menu_items:
+            try:
+                menu.delete(menu.index(label))
+            except Exception:
+                pass
+        for _owner, label in ordered:
+            menu.add_command(label=label, command=self._runs.get(label))
+        self._menu_items = ordered
 
     def _open_in(self, parent, label: str):
         """
@@ -8472,6 +8553,8 @@ class PluginHost:
         menu = getattr(self._real_app, "plugin_menu", None)
         for item_owner, label in [m for m in self._menu_items if m[0] == owner]:
             self._commands.pop(label, None)
+            self._runs.pop(label, None)
+            self._opened.pop(label, None)
             try:
                 menu.delete(menu.index(label))
             except Exception:
@@ -8878,6 +8961,18 @@ class PluginHubWindow(tk.Toplevel):
                 except Exception:
                     pass                             # 画面がもう無い
 
+    def refresh_after_reload(self):
+        """プラグインを読みこみなおしたあと: 一覧を作りなおす。表示していたプラグインが入れかわっていたら、新しいほうを開く"""
+        current = self.current
+        self.windows = {label: window for label, window in self.windows.items() if label in self.host._commands and self._alive(label)}
+        if current is not None and (current not in self.host._commands or not self._alive(current)):
+            self.current = self._tried = None
+            self._hide_all()
+            self._show_note(self.NOTE_FIRST)
+        self._fill()
+        if current is not None and self.current is None and current in self.host._commands and self.state() != "withdrawn":
+            self.show(current)
+
     # ---- 閉じる
     def hide(self):
         """× で閉じたとき: かくすだけ(開いたプラグインと、その処理は、そのまま)"""
@@ -9009,48 +9104,169 @@ class App(tk.Tk):
             except Exception:
                 pass
 
-    def _load_plugins(self):
-        """plugins フォルダの *.py を、ファイル名の順に読み込む。1つが失敗しても、本体とほかのプラグインは動かす"""
-        host = self.plugin_host
+    def _plugin_files(self) -> Tuple[str, List[str]]:
+        """プラグインフォルダと、その中の *.py(ファイル名の順)"""
+        folder = get_plugins_dir()
+        names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".py") and os.path.isfile(os.path.join(folder, n)))
+        return folder, names
+
+    @staticmethod
+    def _plugin_digest(path: str) -> str:
         try:
-            folder = get_plugins_dir()
-            names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".py") and os.path.isfile(os.path.join(folder, n)))
+            with open(path, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            return ""
+
+    def _load_plugin_file(self, folder: str, name: str) -> bool:
+        """プラグインを1つ読みこむ。失敗しても、本体とほかのプラグインは動かす。戻り値: 読みこめたか"""
+        host = self.plugin_host
+        if name.lower() in PLUGIN_SUPERSEDED_FILES:
+            self._append_log(f"[プラグイン] {name}: 読み込みません(この機能は本体に入りました。「ツール」→「プラグインを更新...」です。"
+                             "このファイルは、消してかまいません)")
+            return False
+        path = os.path.join(folder, name)
+        digest = self._plugin_digest(path)
+        host._owner = name
+        try:
+            stem = re.sub(r"\W", "_", os.path.splitext(name)[0])
+            spec = importlib.util.spec_from_file_location(f"m2ts_encoder_plugin_{stem}", path)
+            if spec is None or spec.loader is None:
+                raise ImportError("読み込めない形式です")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            version = getattr(module, "PLUGIN_API_VERSION", None)
+            if version != PLUGIN_API_VERSION or isinstance(version, bool):
+                self._append_log(
+                    f"[プラグイン] {name}: 読み込みませんでした(PLUGIN_API_VERSION が {version!r}。この本体は {PLUGIN_API_VERSION})"
+                )
+                return False
+            register = getattr(module, "register", None)
+            if not callable(register):
+                self._append_log(f"[プラグイン] {name}: 読み込みませんでした(register(host) がありません)")
+                return False
+            register(host)
+            host._modules[name] = module
+            self._plugin_digests[name] = digest
+            self._append_log(f"[プラグイン] {name}: 読み込みました")
+            return True
+        except BaseException as e:  # SystemExit なども含めて、本体は落とさない
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            host._drop_owner(name)  # 途中まで登録したものは取り消す
+            self._append_log(f"[プラグイン] {name}: エラーのため無効にしました: {type(e).__name__}: {e}")
+            return False
+        finally:
+            host._owner = ""
+
+    def _load_plugins(self):
+        """plugins フォルダの *.py を、ファイル名の順に読み込む(起動のとき)"""
+        self._plugin_digests: Dict[str, str] = {}        # 読みこめたプラグイン → そのときのファイルの中身のしるし
+        try:
+            folder, names = self._plugin_files()
             if names and os.path.normcase(folder) != os.path.normcase(os.path.join(get_app_data_dir(), PLUGIN_DIR_NAME)):
                 self._append_log(f"[プラグイン] Microsoft Store 版の Python で使っていたフォルダから読み込みます: {folder}")
         except Exception as e:
             self._append_log(f"[プラグイン] プラグインフォルダを読めませんでした: {e}")
             return
-        for index, name in enumerate(names):
-            if name.lower() in PLUGIN_SUPERSEDED_FILES:
-                self._append_log(f"[プラグイン] {name}: 読み込みません(この機能は本体に入りました。「ツール」→「プラグインを更新...」です。"
-                                 "このファイルは、消してかまいません)")
-                continue
-            host._owner = name
+        for name in names:
+            self._load_plugin_file(folder, name)
+
+    def _unload_plugin(self, name: str) -> str:
+        """
+        読みこんであるプラグインを外す(読みこみなおす前と、ファイルが消されたとき)。
+        戻り値: "" = 外せた / "busy" = 処理中の画面がある(外さない) / "restart" = 後かたづけに失敗した(起動しなおしが要る)
+        """
+        host = self.plugin_host
+        windows = host._owner_windows(name)
+        for window in windows:
+            worker = getattr(window, "_worker", None)
             try:
-                spec = importlib.util.spec_from_file_location(f"m2ts_encoder_plugin_{index}", os.path.join(folder, name))
-                if spec is None or spec.loader is None:
-                    raise ImportError("読み込めない形式です")
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
-                version = getattr(module, "PLUGIN_API_VERSION", None)
-                if version != PLUGIN_API_VERSION or isinstance(version, bool):
-                    self._append_log(
-                        f"[プラグイン] {name}: 読み込みませんでした(PLUGIN_API_VERSION が {version!r}。この本体は {PLUGIN_API_VERSION})"
-                    )
+                if worker is not None and worker.is_alive():
+                    return "busy"
+            except Exception:
+                pass
+        module = host._modules.get(name)
+        unregister = getattr(module, "unregister", None)
+        if callable(unregister):          # 画面のほかにも動かしているもの(待ち受けなど)があるプラグインは、ここで止める
+            try:
+                unregister(host)
+            except Exception as e:
+                self._append_log(f"[プラグイン] {name}: 止める処理でエラーになりました({type(e).__name__}: {e})。アプリを起動しなおしてください")
+                return "restart"
+        hub = getattr(self, "_plugin_hub", None)
+        for window in windows:
+            try:
+                closer = getattr(window, "_close", None)
+                if callable(closer):
+                    closer()
+                if window.winfo_exists():
+                    window.destroy()
+            except Exception:
+                pass
+        if hub is not None:
+            for owner, label in host._menu_items:
+                if owner == name:
+                    getattr(hub, "windows", {}).pop(label, None)
+        host._drop_owner(name)
+        host._modules.pop(name, None)
+        self._plugin_digests.pop(name, None)
+        return ""
+
+    def _reload_plugins(self) -> Dict[str, List[str]]:
+        """
+        プラグインフォルダを見なおして、新しく入ったもの・中身が変わったものを読みこみ、消されたものを外す
+        (アプリを起動しなおさなくても、プラグインの追加・更新が効くように)。中身が変わっていないものには、さわらない。
+        戻り値: {"loaded": 読みこんだ, "removed": 外した, "busy": 処理中で後回し, "restart": 起動しなおしが要る, "failed": 読みこめなかった}
+        """
+        result: Dict[str, List[str]] = {"loaded": [], "removed": [], "busy": [], "restart": [], "failed": []}
+        host = self.plugin_host
+        try:
+            folder, names = self._plugin_files()
+        except Exception as e:
+            self._append_log(f"[プラグイン] プラグインフォルダを読めませんでした: {e}")
+            return result
+        loaded = dict(getattr(self, "_plugin_digests", {}))
+        for name in [n for n in loaded if n not in names]:                       # ファイルが消された
+            problem = self._unload_plugin(name)
+            result[problem or "removed"].append(name)
+            if not problem:
+                self._append_log(f"[プラグイン] {name}: 外しました(ファイルが、なくなっています)")
+        for name in names:
+            if name.lower() in PLUGIN_SUPERSEDED_FILES:
+                continue
+            if name in loaded:
+                if self._plugin_digest(os.path.join(folder, name)) == loaded[name]:
+                    continue                                                     # 変わっていない
+                problem = self._unload_plugin(name)
+                if problem:
+                    result[problem].append(name)
                     continue
-                register = getattr(module, "register", None)
-                if not callable(register):
-                    self._append_log(f"[プラグイン] {name}: 読み込みませんでした(register(host) がありません)")
-                    continue
-                register(host)
-                self._append_log(f"[プラグイン] {name}: 読み込みました")
-            except BaseException as e:  # SystemExit なども含めて、本体は落とさない
-                if isinstance(e, KeyboardInterrupt):
-                    raise
-                host._drop_owner(name)  # 途中まで登録したものは取り消す
-                self._append_log(f"[プラグイン] {name}: エラーのため無効にしました: {type(e).__name__}: {e}")
-            finally:
-                host._owner = ""
+            result["loaded" if self._load_plugin_file(folder, name) else "failed"].append(name)
+        host._rebuild_menu()
+        hub = getattr(self, "_plugin_hub", None)
+        try:
+            if hub is not None and hub.winfo_exists():
+                hub.refresh_after_reload()
+        except tk.TclError:
+            pass
+        return result
+
+    def _reload_plugins_from_menu(self):
+        """「ツール」→「プラグインを読みこみなおす」"""
+        result = self._reload_plugins()
+        lines = []
+        if result["loaded"]:
+            lines.append(f"読みこみました({len(result['loaded'])}本): " + "、".join(result["loaded"]))
+        if result["removed"]:
+            lines.append("外しました: " + "、".join(result["removed"]))
+        if result["failed"]:
+            lines.append("読みこめませんでした(理由は、ログにあります): " + "、".join(result["failed"]))
+        if result["busy"]:
+            lines.append("処理中なので、そのままにしました(終わってから、もう一度ためしてください): " + "、".join(result["busy"]))
+        if result["restart"]:
+            lines.append("アプリを起動しなおすと、新しい版になります: " + "、".join(result["restart"]))
+        messagebox.showinfo("プラグインを読みこみなおす", "\n\n".join(lines) or "新しく入ったもの・変わったものは、ありませんでした。", parent=self)
 
     def _open_plugin_hub(self, label: Optional[str] = None):
         """「プラグインの画面」を開く(開いていれば前面に出す)。label があれば、そのプラグインを表示する"""
@@ -9129,10 +9345,16 @@ class App(tk.Tk):
     def _build_ui(self):
         top_frame = ttk.Frame(self, padding=8)
         top_frame.pack(fill=tk.X)
-        self.folder_label = ttk.Label(top_frame, text=f"対象フォルダ: {self.folder}")
+        self.folder_label = ttk.Label(top_frame, text="対象フォルダ:")
         self.folder_label.pack(side=tk.LEFT)
+        # これまでに使ったフォルダから選べる(▼ を押すと、履歴が出る)
+        self.folder_var = tk.StringVar(value=self.folder)
+        self.folder_combo = ttk.Combobox(top_frame, textvariable=self.folder_var, state="readonly", width=70)
+        self.folder_combo.pack(side=tk.LEFT, padx=(6, 0))
+        self.folder_combo.bind("<<ComboboxSelected>>", lambda e: self._on_folder_picked())
+        Tooltip(self.folder_combo, "▼ を押すと、これまでに使った対象フォルダから選べます。")
         self.folder_change_button = ttk.Button(top_frame, text="フォルダを変更...", command=self._change_folder)
-        self.folder_change_button.pack(side=tk.LEFT, padx=(10, 0))
+        self.folder_change_button.pack(side=tk.LEFT, padx=(8, 0))
         self.folder_reset_button = ttk.Button(top_frame, text="このアプリのフォルダに戻す", command=self._reset_folder)
         self._update_folder_ui()
 
@@ -9388,6 +9610,7 @@ class App(tk.Tk):
         tool_menu.add_command(label="環境セットアップ...", command=self._open_env_setup)
         tool_menu.add_command(label="プラグインフォルダを開く", command=self._open_plugins_folder)
         tool_menu.add_command(label="プラグインを更新...", command=self._open_plugin_update)
+        tool_menu.add_command(label="プラグインを読みこみなおす", command=self._reload_plugins_from_menu)
         menubar.add_cascade(label="ツール", menu=tool_menu)
         # 項目の番号は、足した直後に取る(項目を増やしても、ずれないように)
         self.sort_button = MenuEntryProxy(tool_menu, sort_index)
@@ -9482,7 +9705,12 @@ class App(tk.Tk):
         set_target_folder(chosen)
 
     def _update_folder_ui(self):
-        self.folder_label.configure(text=f"対象フォルダ: {self.folder}")
+        history = parse_folder_history(self.settings.get(FOLDER_HISTORY_SETTING, ""))
+        current = os.path.normpath(self.folder)
+        values = [current] + [x for x in history if os.path.normcase(os.path.normpath(x)) != os.path.normcase(current)]
+        self.folder_combo.configure(values=values + ([FOLDER_HISTORY_CLEAR] if history else []))
+        self.folder_var.set(current)
+        self.folder_combo.selection_clear()
         custom = os.path.normcase(os.path.abspath(self.folder)) != os.path.normcase(os.path.abspath(get_script_dir()))
         if custom:
             if not self.folder_reset_button.winfo_ismapped():
@@ -9490,14 +9718,41 @@ class App(tk.Tk):
         else:
             self.folder_reset_button.pack_forget()
 
+    def _on_folder_picked(self):
+        """対象フォルダの履歴から選んだとき"""
+        chosen = self.folder_var.get()
+        if chosen == FOLDER_HISTORY_CLEAR:
+            self.settings.pop(FOLDER_HISTORY_SETTING, None)
+            save_settings(self.settings)
+            self._update_folder_ui()
+            return
+        if os.path.normcase(os.path.normpath(chosen)) == os.path.normcase(os.path.normpath(self.folder)):
+            self._update_folder_ui()
+            return
+        if not os.path.isdir(chosen):
+            messagebox.showinfo("対象フォルダ", f"このフォルダは、いま見つかりません(外付けの HDD なら、つないでから選んでください)。\n\n{chosen}",
+                                parent=self)
+            self._update_folder_ui()
+            return
+        self._apply_folder(chosen)
+        self._update_folder_ui()              # 変えられなかったとき(スキャン中など)に、表示を元に戻す
+
     def _apply_folder(self, path: Optional[str], remember: bool = True):
         if self.scanning or self.encoding_running:
             messagebox.showinfo("情報", "スキャンまたはエンコード中は、対象フォルダを変えられません。")
             return
         new_path = os.path.abspath(path) if path else get_script_dir()
+        previous = self.settings.get("target_folder")        # いままでの対象フォルダ(自分で選んだものなら、履歴に残す)
         self.folder = new_path
         set_target_folder(path)
         if remember:
+            history = parse_folder_history(self.settings.get(FOLDER_HISTORY_SETTING, ""))
+            if previous:
+                history = add_folder_history(history, previous)
+            if path:
+                history = add_folder_history(history, new_path)
+            if history:
+                self.settings[FOLDER_HISTORY_SETTING] = "\n".join(history)
             if path:
                 self.settings["target_folder"] = new_path
             else:
