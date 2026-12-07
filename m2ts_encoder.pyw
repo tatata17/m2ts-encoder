@@ -108,6 +108,342 @@ def get_script_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
+# ----------------------------------------------------------------------
+# 見た目(色)
+# ----------------------------------------------------------------------
+# 「設定」→「見た目(色)」で選ぶ。色のちがいだけに頼らないように、一覧には ○・× や言葉も、これまでどおり出す。
+#   light_blue  … 白地に青(はじめの設定)
+#   light_green … 生成りの地に緑
+#   dark        … 暗い背景
+#   universal   … 色の見え方がちがっても区別しやすい色(青とオレンジ。赤と緑の組み合わせを使わない)
+#   classic     … これまでの見た目(Windows の標準の部品のまま)
+UI_THEME_SETTING = "ui_theme"
+UI_THEME_DEFAULT = "light_blue"
+UI_THEME_CLASSIC = "classic"
+_WIN = sys.platform == "win32"
+
+UI_THEMES: Dict[str, Dict[str, str]] = {
+    "light_blue": dict(
+        label="ライト(青)", bg="#f3f5f9", card="#ffffff", text="#1f2733", muted="#5f6b7c", line="#d5dbe5",
+        accent="#2863d9", accent_hover="#1f54c2", accent_text="#ffffff", button="#ffffff", button_hover="#eaf0fb",
+        head="#e6ebf3", select="#2863d9", select_text="#ffffff", field="#ffffff", danger="#c93a32",
+        ok_bg="#e7f5ec", ok_fg="#1d6b3f", ng_bg="#fde8e6", ng_fg="#a3261f", warn_bg="#fff3d1", warn_fg="#7a5300",
+        todo_bg="#ffffff", todo_fg="#1f2733", busy="#1f5fd6", title="#1f5fd6", tip_bg="#fffbe6", tip_fg="#1f2733"),
+    "light_green": dict(
+        label="ライト(緑)", bg="#f6f4ef", card="#ffffff", text="#2b2a27", muted="#6b665c", line="#ddd7cb",
+        accent="#17755b", accent_hover="#125f4a", accent_text="#ffffff", button="#ffffff", button_hover="#e9f4f0",
+        head="#ece8df", select="#17755b", select_text="#ffffff", field="#ffffff", danger="#b8452f",
+        ok_bg="#e9f4ea", ok_fg="#2c6a36", ng_bg="#fbe9e4", ng_fg="#9c3520", warn_bg="#fdf1cf", warn_fg="#755200",
+        todo_bg="#ffffff", todo_fg="#2b2a27", busy="#17755b", title="#17755b", tip_bg="#fffbe6", tip_fg="#2b2a27"),
+    "dark": dict(
+        label="ダーク", bg="#1e2229", card="#262b34", text="#e4e8ef", muted="#a3adbd", line="#3b4350",
+        accent="#2f66c9", accent_hover="#3b74d8", accent_text="#ffffff", button="#2f3642", button_hover="#3a4352",
+        head="#2a303a", select="#2f66c9", select_text="#ffffff", field="#171a20", danger="#ff7a70",
+        ok_bg="#20352a", ok_fg="#8fe0ad", ng_bg="#40262a", ng_fg="#ffa39b", warn_bg="#3d3420", warn_fg="#f2cd7a",
+        todo_bg="#262b34", todo_fg="#e4e8ef", busy="#8ab4ff", title="#8ab4ff", tip_bg="#3a4352", tip_fg="#e4e8ef"),
+    "universal": dict(
+        label="色覚にやさしい(青とオレンジ)", bg="#f4f5f7", card="#ffffff", text="#1a1a1a", muted="#5c5c5c", line="#cfd4da",
+        accent="#0072b2", accent_hover="#005f95", accent_text="#ffffff", button="#ffffff", button_hover="#e6f1f8",
+        head="#e4e8ed", select="#0072b2", select_text="#ffffff", field="#ffffff", danger="#b84a00",
+        ok_bg="#e3f0f9", ok_fg="#00507d", ng_bg="#fde9dc", ng_fg="#9a3d00", warn_bg="#fff4c2", warn_fg="#5c4a00",
+        todo_bg="#ffffff", todo_fg="#1a1a1a", busy="#0072b2", title="#0072b2", tip_bg="#fffbe6", tip_fg="#1a1a1a"),
+    # これまでの見た目: ttk の部品には手を付けない。下の色は、これまでアプリの中に直接書いてあった色と、Windows の標準の色
+    UI_THEME_CLASSIC: dict(
+        label="これまでの見た目", bg="SystemButtonFace" if _WIN else "#d9d9d9", card="SystemWindow" if _WIN else "#ffffff",
+        text="SystemWindowText" if _WIN else "#000000", muted="#666666", line="#a0a0a0",
+        accent="#0050c8", accent_hover="#0050c8", accent_text="#ffffff", button="#e1e1e1", button_hover="#e5f1fb",
+        head="#f0f0f0", select="SystemHighlight" if _WIN else "#4a6984", select_text="SystemHighlightText" if _WIN else "#ffffff",
+        field="SystemWindow" if _WIN else "#ffffff", danger="#9c0006",
+        ok_bg="#c6efce", ok_fg="#006100", ng_bg="#ffc7ce", ng_fg="#9c0006", warn_bg="#fff2cc", warn_fg="#7f6000",
+        todo_bg="#ffc7ce", todo_fg="#9c0006", busy="#0050c8", title="#0050c8", tip_bg="#ffffe1", tip_fg="#000000"),
+}
+UI_THEME_ORDER = ["light_blue", "light_green", "dark", "universal", UI_THEME_CLASSIC]
+_ui_state = {"key": UI_THEME_CLASSIC, "native": None, "images": {}, "bound": False, "bold": None}
+
+
+def normalize_ui_theme(value) -> str:
+    """設定に入っている見た目の名前を、使える名前にする(知らない名前や、形のおかしい値は、はじめの設定に)"""
+    return value if isinstance(value, str) and value in UI_THEMES else UI_THEME_DEFAULT
+
+
+def ui_theme_key() -> str:
+    return _ui_state["key"]
+
+
+def ui_color(role: str) -> str:
+    """いまの見た目での、役目ごとの色(ok_bg・ng_fg・muted など)。部品を作るときに、色を直接書かずに、これで聞く"""
+    return UI_THEMES[_ui_state["key"]][role]
+
+
+def _hex_rgb(color: str) -> Tuple[int, int, int]:
+    return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+
+
+def mix_color(a: str, b: str, t: float) -> str:
+    """a と b を、t(0〜1)の割合でまぜた色"""
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(_hex_rgb(a), _hex_rgb(b)))
+
+
+def color_contrast(a: str, b: str) -> float:
+    """2つの色の、明るさの比(1〜21。文字と背景なら、4.5 以上あると読みやすい)"""
+    def luminance(color):
+        parts = []
+        for value in _hex_rgb(color):
+            c = value / 255
+            parts.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def _segment_distance(px, py, ax, ay, bx, by) -> float:
+    dx, dy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return ((px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2) ** 0.5
+
+
+def _rounded_pixels(size: int, radius: float, fill: str, border: str, outside: str, check: Optional[str] = None) -> List[List[str]]:
+    """角の丸い四角の、点ごとの色(ボタンやチェックボックスの下地)。check があれば、その色でチェックの印を重ねる"""
+    rows = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            px, py = x + 0.5, y + 0.5
+            cx, cy = min(max(px, radius), size - radius), min(max(py, radius), size - radius)
+            corner = ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5
+            edge = min(px, py, size - px, size - py) if corner == 0 else radius - corner
+            if edge <= -0.5:
+                color = outside
+            elif edge < 0.5:
+                color = mix_color(outside, border, edge + 0.5)
+            elif edge < 1.5:
+                color = mix_color(border, fill, edge - 0.5)
+            else:
+                color = fill
+            if check is not None:
+                s = size / 16.0
+                d = min(_segment_distance(px, py, 4.0 * s, 8.4 * s, 6.8 * s, 11.2 * s),
+                        _segment_distance(px, py, 6.8 * s, 11.2 * s, 12.2 * s, 5.0 * s))
+                cover = max(0.0, min(1.0, 1.4 * s - d))
+                if cover > 0:
+                    color = mix_color(color, check, cover)
+            row.append(color)
+        rows.append(row)
+    return rows
+
+
+def _ui_image(root, name: str, *args) -> "tk.PhotoImage":
+    """角丸の絵を作る(同じものは、1回だけ作って使いまわす。絵は、どこかで持っていないと消えるので、ここで持つ)"""
+    images = _ui_state["images"]
+    if name not in images:
+        pixels = _rounded_pixels(*args)
+        image = tk.PhotoImage(master=root, width=len(pixels), height=len(pixels))
+        image.put(" ".join("{" + " ".join(row) + "}" for row in pixels))
+        images[name] = image
+    return images[name]
+
+
+# tk の部品(ttk でないもの)の色。部品の種類ごとに、どの項目を、どの役目の色にするか
+_TK_PLAIN = {"background": "bg", "foreground": "text", "highlightbackground": "bg", "activebackground": "bg",
+             "activeforeground": "text"}
+_TK_FIELD = {"background": "field", "foreground": "text", "insertbackground": "text", "selectbackground": "select",
+             "selectforeground": "select_text", "highlightbackground": "bg"}
+_TK_CLASS_ROLES = {"Tk": _TK_PLAIN, "Toplevel": _TK_PLAIN, "Frame": _TK_PLAIN, "Labelframe": _TK_PLAIN, "Label": _TK_PLAIN,
+                   "Message": _TK_PLAIN, "Checkbutton": _TK_PLAIN, "Radiobutton": _TK_PLAIN, "Canvas": _TK_PLAIN,
+                   "Text": _TK_FIELD, "Listbox": _TK_FIELD, "Entry": _TK_FIELD}
+_TK_OPTION_NAMES = {"background": "background", "foreground": "foreground", "highlightbackground": "highlightBackground",
+                    "activebackground": "activeBackground", "activeforeground": "activeForeground",
+                    "insertbackground": "insertBackground", "selectbackground": "selectBackground",
+                    "selectforeground": "selectForeground"}
+
+
+def _recolor_tk_widgets(widget, old: Dict[str, str], new: Dict[str, str]) -> None:
+    """
+    すでにある tk の部品(ログの欄、ウインドウの地など)の色を、新しい見た目に合わせる。
+    前の見た目の色のままになっている項目だけを変える(プラグインなどが、わざわざ決めた色は、そのままにする)。
+    """
+    try:
+        roles = _TK_CLASS_ROLES.get(widget.winfo_class())
+        if roles:
+            for option, role in roles.items():
+                try:
+                    if widget.winfo_rgb(widget.cget(option)) == widget.winfo_rgb(old[role]):
+                        widget.configure(**{option: new[role]})
+                except tk.TclError:
+                    pass                     # この部品には、その項目が無い
+        for child in widget.winfo_children():
+            _recolor_tk_widgets(child, old, new)
+    except tk.TclError:
+        pass
+
+
+def _dark_title_bar(window, dark: bool) -> None:
+    """Windows: タイトルバーを、暗い見た目に合わせる(できない Windows では、何もしない)"""
+    if not _WIN:
+        return
+    try:
+        import ctypes
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        value = ctypes.c_int(1 if dark else 0)
+        for attribute in (20, 19):           # DWMWA_USE_IMMERSIVE_DARK_MODE(新しい Windows は 20、古い Windows 10 は 19)
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)) == 0:
+                break
+    except Exception:
+        pass
+
+
+def _configure_ttk(root, style, key: str) -> None:
+    """ttk の部品の見た目を、key の色で作る(classic 以外)"""
+    import tkinter.font as tkfont
+    p = UI_THEMES[key]
+    if _ui_state.get("bold") is None:            # 太字(見出し・目立たせるボタン)。ふつうの字と同じ書体で、太さだけ変える
+        _ui_state["bold"] = tkfont.Font(root=root, name="ui_bold_font", exists=False,
+                                        **dict(tkfont.nametofont("TkDefaultFont").actual(), weight="bold"))
+    bold = "ui_bold_font"
+    bg = p["bg"]
+    style.configure(".", background=bg, foreground=p["text"], bordercolor=p["line"], darkcolor=p["line"], lightcolor=p["line"],
+                    troughcolor=bg, focuscolor=p["accent"], insertcolor=p["text"], fieldbackground=p["field"],
+                    selectbackground=p["select"], selectforeground=p["select_text"])
+    style.map(".", foreground=[("disabled", mix_color(p["muted"], bg, 0.35))])
+    style.configure("TFrame", background=bg)
+    style.configure("TLabel", background=bg, foreground=p["text"])
+    style.configure("TPanedwindow", background=bg)
+    style.configure("TSeparator", background=p["line"])
+    style.configure("TSizegrip", background=bg)
+
+    # ---- ボタン: 角の丸い絵を、下地にする
+    def button(name, fill, hover, border, text, bold_text=False):
+        off_fill, off_border = mix_color(fill, bg, 0.65), mix_color(border, bg, 0.55)
+        prefix = f"{key}.{name}"
+        normal = _ui_image(root, prefix + ".n", 24, 6, fill, border, bg)
+        element = prefix + ".bg"
+        if element not in style.element_names():
+            style.element_create(
+                element, "image", normal,
+                ("disabled", _ui_image(root, prefix + ".d", 24, 6, off_fill, off_border, bg)),
+                ("pressed", _ui_image(root, prefix + ".p", 24, 6, mix_color(hover, p["text"], 0.10), border, bg)),
+                ("active", _ui_image(root, prefix + ".a", 24, 6, hover, border, bg)),
+                ("focus", _ui_image(root, prefix + ".f", 24, 6, fill, p["accent"] if border != p["accent"] else p["text"], bg)),
+                border=8, sticky="nsew")
+        style.layout(name, [(element, {"sticky": "nsew", "children": [
+            ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})]})])
+        style.configure(name, foreground=text, background=bg, padding=(10, 1), width=0, anchor="center",
+                        font=bold if bold_text else "TkDefaultFont")
+        style.map(name, foreground=[("disabled", mix_color(p["muted"], bg, 0.35))])
+
+    button("TButton", p["button"], p["button_hover"], p["line"], p["text"])
+    button("Accent.TButton", p["accent"], p["accent_hover"], p["accent"], p["accent_text"], bold_text=True)
+    button("Danger.TButton", p["button"], mix_color(p["danger"], p["button"], 0.85), mix_color(p["danger"], bg, 0.4), p["danger"])
+
+    # ---- チェックボックス: ✓ の印
+    check = f"{key}.check"
+    if check not in style.element_names():
+        off_border = mix_color(p["muted"], bg, 0.5)
+        style.element_create(
+            check, "image", _ui_image(root, check + ".n", 16, 3.5, p["field"], p["muted"], bg),
+            ("disabled", "selected", _ui_image(root, check + ".ds", 16, 3.5, off_border, off_border, bg, p["field"])),
+            ("disabled", _ui_image(root, check + ".d", 16, 3.5, mix_color(p["field"], bg, 0.6), off_border, bg)),
+            ("selected", _ui_image(root, check + ".s", 16, 3.5, p["accent"], p["accent"], bg, p["accent_text"])),
+            ("active", _ui_image(root, check + ".a", 16, 3.5, p["button_hover"], p["accent"], bg)),
+            sticky="w", width=23)                # 絵は16。右の残りが、文字とのすき間になる
+    style.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nsew", "children": [
+        (check, {"side": "left", "sticky": "w"}),
+        ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [("Checkbutton.label", {"sticky": "nsew"})]})]})])
+    for name in ("TCheckbutton", "TRadiobutton"):
+        style.configure(name, background=bg, foreground=p["text"], indicatorbackground=p["field"], indicatorforeground=p["accent"],
+                        upperbordercolor=p["muted"], lowerbordercolor=p["muted"], indicatormargin=(2, 2, 6, 2), focuscolor=p["accent"])
+        style.map(name, background=[("active", bg)], foreground=[("disabled", mix_color(p["muted"], bg, 0.35))],
+                  indicatorbackground=[("pressed", p["button_hover"])],
+                  upperbordercolor=[("selected", p["accent"])], lowerbordercolor=[("selected", p["accent"])])
+
+    # ---- 入力欄
+    style.configure("TEntry", fieldbackground=p["field"], foreground=p["text"], bordercolor=p["line"], lightcolor=p["field"],
+                    darkcolor=p["field"], padding=3)
+    style.map("TEntry", bordercolor=[("focus", p["accent"])], lightcolor=[("focus", p["accent"])], darkcolor=[("focus", p["accent"])],
+              fieldbackground=[("readonly", bg), ("disabled", bg)])
+    for name in ("TCombobox", "TSpinbox"):
+        style.configure(name, fieldbackground=p["field"], background=p["button"], foreground=p["text"], arrowcolor=p["muted"],
+                        bordercolor=p["line"], lightcolor=p["field"], darkcolor=p["field"], padding=3, arrowsize=14)
+        style.map(name, fieldbackground=[("readonly", p["field"]), ("disabled", bg)], foreground=[("readonly", p["text"])],
+                  selectbackground=[("readonly", p["field"])], selectforeground=[("readonly", p["text"])],
+                  bordercolor=[("focus", p["accent"])], background=[("active", p["button_hover"])],
+                  arrowcolor=[("disabled", mix_color(p["muted"], bg, 0.5))])
+
+    # ---- 枠・タブ
+    style.configure("TLabelframe", background=bg, bordercolor=p["line"], lightcolor=bg, darkcolor=bg, relief="solid", borderwidth=1)
+    style.configure("TLabelframe.Label", background=bg, foreground=p["title"], font=bold)
+    style.configure("TNotebook", background=bg, bordercolor=p["line"], lightcolor=bg, darkcolor=bg, tabmargins=(8, 6, 8, 0))
+    style.configure("TNotebook.Tab", background=bg, foreground=p["muted"], padding=(14, 5), bordercolor=bg, lightcolor=bg,
+                    darkcolor=bg, focuscolor=bg)
+    style.map("TNotebook.Tab", background=[("selected", p["card"]), ("active", p["button_hover"])],
+              foreground=[("selected", p["title"])], bordercolor=[("selected", p["line"])],
+              lightcolor=[("selected", p["card"])], font=[("selected", bold)], expand=[("selected", (0, 0, 0, 0))])
+
+    # ---- 一覧
+    try:
+        row_height = int(tkfont.nametofont("TkDefaultFont").metrics("linespace")) + 9      # 字の大きさ(画面の拡大率)に合わせる
+    except (tk.TclError, TypeError, ValueError):
+        row_height = 25
+    style.configure("Treeview", background=p["card"], fieldbackground=p["card"], foreground=p["text"], rowheight=max(22, row_height),
+                    bordercolor=p["line"], lightcolor=p["card"], darkcolor=p["card"], borderwidth=1)
+    style.map("Treeview", background=[("selected", p["select"])], foreground=[("selected", p["select_text"])])
+    style.configure("Treeview.Heading", background=p["head"], foreground=p["text"], font=bold, relief="flat", padding=(6, 5),
+                    bordercolor=p["line"], lightcolor=p["head"], darkcolor=p["head"])
+    style.map("Treeview.Heading", background=[("active", mix_color(p["head"], p["accent"], 0.14))])
+
+    # ---- スクロールバー(細く、矢印なし)・進み具合
+    thumb = mix_color(p["muted"], bg, 0.45)
+    for orient in ("Vertical", "Horizontal"):
+        style.layout(f"{orient}.TScrollbar", [(f"{orient}.Scrollbar.trough", {"sticky": "nsew", "children": [
+            (f"{orient}.Scrollbar.thumb", {"expand": "1", "sticky": "nsew"})]})])
+    style.configure("TScrollbar", background=thumb, troughcolor=bg, bordercolor=bg, lightcolor=thumb, darkcolor=thumb,
+                    arrowsize=12, gripcount=0)
+    style.map("TScrollbar", background=[("active", p["muted"])], lightcolor=[("active", p["muted"])], darkcolor=[("active", p["muted"])])
+    style.configure("TProgressbar", background=p["accent"], troughcolor=p["head"], bordercolor=p["head"], lightcolor=p["accent"],
+                    darkcolor=p["accent"])
+    style.configure("TScale", background=bg, troughcolor=p["head"])
+
+
+def apply_ui_theme(root, key: str) -> None:
+    """
+    見た目を key に切りかえる(起動のときと、「設定」→「見た目(色)」で選んだとき)。
+    ttk の部品は、その場で変わる。tk の部品は、すでにあるものは色を合わせなおし、これから作るものは、はじめからその色になる。
+    """
+    key = normalize_ui_theme(key)
+    old, new = UI_THEMES[_ui_state["key"]], UI_THEMES[key]
+    style = ttk.Style(root)
+    if _ui_state["native"] is None:
+        _ui_state["native"] = style.theme_use()          # もともとの見た目(Windows なら vista)
+    if key == UI_THEME_CLASSIC:
+        style.theme_use(_ui_state["native"])
+    else:
+        style.theme_use("clam")
+        _configure_ttk(root, style, key)
+    for widget_class, roles in _TK_CLASS_ROLES.items():
+        if widget_class == "Tk":
+            continue
+        for option, role in roles.items():
+            root.option_add(f"*{widget_class}.{_TK_OPTION_NAMES[option]}", new[role])
+    for option, role in (("background", "field"), ("foreground", "text"), ("selectBackground", "select"),
+                         ("selectForeground", "select_text")):
+        root.option_add(f"*TCombobox*Listbox.{option}", new[role])
+    _recolor_tk_widgets(root, old, new)
+    _ui_state["key"] = key
+    dark = key == "dark"
+    if not _ui_state["bound"]:
+        _ui_state["bound"] = True
+
+        def on_map(event):
+            try:
+                if _ui_state["key"] == "dark" and event.widget.winfo_class() in ("Toplevel", "Tk"):
+                    _dark_title_bar(event.widget, True)
+            except Exception:
+                pass                         # tkinter の知らない部品(メニューなど)
+        root.bind_all("<Map>", on_map, add="+")
+    for window in [root] + [w for w in root.winfo_children() if w.winfo_class() == "Toplevel"]:
+        _dark_title_bar(window, dark)
+
+
 def find_rplsinfo() -> Optional[str]:
     """rplsinfo.exe のパスを探す(スクリプトと同じフォルダ優先、次に PATH)"""
     same_dir = os.path.join(get_script_dir(), "rplsinfo.exe")
@@ -3107,8 +3443,8 @@ class Tooltip:
             except tk.TclError:
                 pass
             tk.Label(
-                tip, text=self.text, justify=tk.LEFT, wraplength=380, background="#ffffe1",
-                foreground="#000000", relief=tk.SOLID, borderwidth=1, padx=6, pady=4,
+                tip, text=self.text, justify=tk.LEFT, wraplength=380, background=ui_color("tip_bg"),
+                foreground=ui_color("tip_fg"), relief=tk.SOLID, borderwidth=1, padx=6, pady=4,
             ).pack()
             tip.update_idletasks()
             w, h = tip.winfo_reqwidth(), tip.winfo_reqheight()
@@ -3440,7 +3776,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.05.3"
+APP_VERSION = "2026.12.07.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -5159,8 +5495,8 @@ class MediaToolWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.tree.tag_configure("ok", background="#c6efce", foreground="#006100")
-        self.tree.tag_configure("ng", background="#ffc7ce", foreground="#9c0006")
+        self.tree.tag_configure("ok", background=ui_color("ok_bg"), foreground=ui_color("ok_fg"))
+        self.tree.tag_configure("ng", background=ui_color("ng_bg"), foreground=ui_color("ng_fg"))
         self.range_select = RangeSelect(self.tree)
 
         self.hint_var = tk.StringVar()
@@ -5895,10 +6231,10 @@ class EnvSetupWindow(tk.Toplevel):
             self.tree.heading(c, text=label)
             self.tree.column(c, width=w, anchor="w")
         self.tree.pack(fill=tk.X)
-        self.tree.tag_configure("ok", background="#c6efce", foreground="#006100")
-        self.tree.tag_configure("warn", background="#ffeb9c", foreground="#7f6000")
-        self.tree.tag_configure("ng", background="#ffc7ce", foreground="#9c0006")
-        self.tree.tag_configure("opt", foreground="#666666")
+        self.tree.tag_configure("ok", background=ui_color("ok_bg"), foreground=ui_color("ok_fg"))
+        self.tree.tag_configure("warn", background=ui_color("warn_bg"), foreground=ui_color("warn_fg"))
+        self.tree.tag_configure("ng", background=ui_color("ng_bg"), foreground=ui_color("ng_fg"))
+        self.tree.tag_configure("opt", foreground=ui_color("muted"))
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_selected())
         self.detail_var = tk.StringVar(value="行を選ぶと、ここに全文が出ます。")
         ttk.Label(mid, textvariable=self.detail_var, wraplength=1000, justify="left", foreground="#444").pack(
@@ -6316,10 +6652,10 @@ class PluginUpdateWindow(tk.Toplevel):
             self.tree.heading(key, text=label)
             self.tree.column(key, width=width, anchor="w")
         self.tree.pack(fill=tk.BOTH, expand=True)
-        self.tree.tag_configure("update", background="#ffeb9c", foreground="#7f6000")
-        self.tree.tag_configure("same", foreground="#006100")
+        self.tree.tag_configure("update", background=ui_color("warn_bg"), foreground=ui_color("warn_fg"))
+        self.tree.tag_configure("same", foreground=ui_color("ok_fg"))
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_notes())
-        ttk.Label(self, textvariable=self.notes_var, padding=(10, 0), foreground="#444444",
+        ttk.Label(self, textvariable=self.notes_var, padding=(10, 0), foreground=ui_color("muted"),
                   wraplength=940, justify="left").pack(fill=tk.X)
 
         ops = ttk.Frame(self, padding=(10, 6))
@@ -6525,8 +6861,8 @@ class AspectFixWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.tree.tag_configure("ok", background="#c6efce", foreground="#006100")
-        self.tree.tag_configure("ng", background="#ffc7ce", foreground="#9c0006")
+        self.tree.tag_configure("ok", background=ui_color("ok_bg"), foreground=ui_color("ok_fg"))
+        self.tree.tag_configure("ng", background=ui_color("ng_bg"), foreground=ui_color("ng_fg"))
 
         self.hint_var = tk.StringVar()
         ttk.Label(self, textvariable=self.hint_var, foreground="#555").pack(fill=tk.X, padx=10, pady=(4, 0))
@@ -6878,9 +7214,9 @@ class DuplicateEncodeWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.tree.tag_configure("delete", background="#ffc7ce", foreground="#9c0006")
-        self.tree.tag_configure("keep", background="#c6efce", foreground="#006100")
-        self.tree.tag_configure("warn", background="#fff2cc", foreground="#7f6000")
+        self.tree.tag_configure("delete", background=ui_color("ng_bg"), foreground=ui_color("ng_fg"))
+        self.tree.tag_configure("keep", background=ui_color("ok_bg"), foreground=ui_color("ok_fg"))
+        self.tree.tag_configure("warn", background=ui_color("warn_bg"), foreground=ui_color("warn_fg"))
         self.range_select = RangeSelect(self.tree)
         self.tree.bind("<Double-1>", lambda e: self._toggle_clicked())
 
@@ -7339,7 +7675,7 @@ class LogManagerWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.tree.tag_configure("check", background="#fff2cc", foreground="#7f6000")
+        self.tree.tag_configure("check", background=ui_color("warn_bg"), foreground=ui_color("warn_fg"))
         self.range_select = RangeSelect(self.tree)
         self.tree.bind("<Double-1>", lambda e: self._view())
         self.tree.bind("<Control-a>", lambda e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
@@ -7576,7 +7912,7 @@ class SeriesNameDialog(tk.Toplevel):
                 self.word_vars.append(var)
                 tk.Checkbutton(
                     chips, text=word, variable=var, indicatoron=False, command=self._words_changed,
-                    padx=8, pady=3, selectcolor="#c6efce",
+                    padx=8, pady=3, selectcolor=ui_color("ok_bg"),
                 ).grid(row=i // self.PER_ROW, column=i % self.PER_ROW, padx=2, pady=2, sticky="w")
         ttk.Label(body, text="作品フォルダ名(直接書きかえてもかまいません。空欄にすると、放送局フォルダの直下へ置きます):",
                   wraplength=560).pack(anchor="w")
@@ -7664,9 +8000,9 @@ class SeriesSortWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.tree.tag_configure("move", background="#c6efce", foreground="#006100")
-        self.tree.tag_configure("keep", foreground="#7a7a7a")
-        self.tree.tag_configure("warn", background="#fff2cc", foreground="#7f6000")
+        self.tree.tag_configure("move", background=ui_color("ok_bg"), foreground=ui_color("ok_fg"))
+        self.tree.tag_configure("keep", foreground=ui_color("muted"))
+        self.tree.tag_configure("warn", background=ui_color("warn_bg"), foreground=ui_color("warn_fg"))
         self.range_select = RangeSelect(self.tree)
         self.tree.bind("<Double-1>", lambda e: self._edit_name())
 
@@ -8315,14 +8651,14 @@ class PluginHubWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scroll.pack(side=tk.LEFT, fill=tk.Y)
-        self.tree.tag_configure("line", foreground="#999999")
-        self.tree.tag_configure("busy", foreground="#0050c8")
+        self.tree.tag_configure("line", foreground=ui_color("muted"))
+        self.tree.tag_configure("busy", foreground=ui_color("busy"))
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
         self.tree.bind("<Button-3>", self._on_menu)
         self.favorite_button = ttk.Button(left, text="★ お気に入りにする", command=self._toggle_favorite)
         self.favorite_button.pack(fill=tk.X, pady=(6, 0))
         ttk.Button(left, text="プラグインを更新...", command=app._open_plugin_update).pack(fill=tk.X, pady=(4, 0))
-        ttk.Label(left, foreground="#666666", justify="left", wraplength=270,
+        ttk.Label(left, foreground=ui_color("muted"), justify="left", wraplength=270,
                   text="★ = お気に入り(上に並びます)\n● = 開いている / ▶ = 処理中\n\n× で閉じても、処理は続きます。").pack(
             anchor="w", pady=(8, 0))
         self.menu = tk.Menu(self, tearoff=0)
@@ -8332,7 +8668,7 @@ class PluginHubWindow(tk.Toplevel):
         self.pane = PluginPane(self, app)
         self.pane.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.note_var = tk.StringVar(value=self.NOTE_FIRST)
-        self.note = ttk.Label(self.pane, textvariable=self.note_var, anchor="center", justify="center", foreground="#666666")
+        self.note = ttk.Label(self.pane, textvariable=self.note_var, anchor="center", justify="center", foreground=ui_color("muted"))
         self.note.pack(fill=tk.BOTH, expand=True)
 
         self.protocol("WM_DELETE_WINDOW", self.hide)
@@ -8624,6 +8960,7 @@ class App(tk.Tk):
         self._encoder_lock = threading.Lock()
         # 設定(再生ソフトのパスなど)
         self.settings: Dict[str, str] = load_settings()
+        apply_ui_theme(self, self.settings.get(UI_THEME_SETTING, UI_THEME_DEFAULT))     # 部品を作る前に、見た目を決める
         set_active_encoder(resolve_encoder(self.settings.get("encoder", "auto"), None))  # 「自動」は、調べ終わるまでNVIDIA
         self._init_target_folder()
         self.noise_check_var = tk.BooleanVar(value=self.settings.get("noise_check", "1") != "0")
@@ -8840,8 +9177,8 @@ class App(tk.Tk):
         self.filter_entry.pack(side=tk.LEFT, padx=(6, 4))
         ttk.Button(filter_bar, text="クリア", command=lambda: self.filter_var.set("")).pack(side=tk.LEFT)
         self.filter_count_var = tk.StringVar(value="")
-        ttk.Label(filter_bar, textvariable=self.filter_count_var, foreground="#555555").pack(side=tk.LEFT, padx=(10, 0))
-        ttk.Label(filter_bar, text="(スペース区切りで複数語。番組名・ファイル名が対象)", foreground="#888888").pack(
+        ttk.Label(filter_bar, textvariable=self.filter_count_var, foreground=ui_color("muted")).pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Label(filter_bar, text="(スペース区切りで複数語。番組名・ファイル名が対象)", foreground=ui_color("muted")).pack(
             side=tk.RIGHT)
         self.filter_var.trace_add("write", lambda *_a: self._apply_filter())
 
@@ -8877,8 +9214,8 @@ class App(tk.Tk):
         self.tree.column("diag", width=110, anchor=tk.CENTER)
 
         # 行の色分け用タグ (変換済み=緑, 未変換=赤)
-        self.tree.tag_configure("converted_yes", background="#c6efce", foreground="#006100")
-        self.tree.tag_configure("converted_no", background="#ffc7ce", foreground="#9c0006")
+        self.tree.tag_configure("converted_yes", background=ui_color("ok_bg"), foreground=ui_color("ok_fg"))
+        self.tree.tag_configure("converted_no", background=ui_color("todo_bg"), foreground=ui_color("todo_fg"))
 
         vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)
@@ -8915,7 +9252,7 @@ class App(tk.Tk):
             text="変換済みも含める",
             variable=self.channel_include_converted_var,
         ).pack(side=tk.LEFT, padx=(10, 0))
-        ttk.Label(select_frame, text="(Ctrl/Shift+クリックで複数選択)", foreground="#666666").pack(
+        ttk.Label(select_frame, text="(Ctrl/Shift+クリックで複数選択)", foreground=ui_color("muted")).pack(
             side=tk.RIGHT
         )
 
@@ -8946,11 +9283,11 @@ class App(tk.Tk):
         encode_frame = ttk.LabelFrame(self.tab_m2ts, text="③ 実行", padding=(8, 2, 8, 4))
         encode_frame.pack(fill=tk.X, padx=8, pady=(0, 4))
         self.start_encode_button = ttk.Button(
-            encode_frame, text="エンコード開始", command=self.start_encoding
+            encode_frame, text="エンコード開始", command=self.start_encoding, style="Accent.TButton"
         )
         self.start_encode_button.pack(side=tk.LEFT)
         self.stop_encode_button = ttk.Button(
-            encode_frame, text="中断", command=self.request_stop, state="disabled"
+            encode_frame, text="中断", command=self.request_stop, state="disabled", style="Danger.TButton"
         )
         self.stop_encode_button.pack(side=tk.LEFT, padx=(6, 0))
         self.noise_check_button = ttk.Checkbutton(
@@ -8979,8 +9316,42 @@ class App(tk.Tk):
 
         # ---- ステータスバー ----
         self.status_var = tk.StringVar(value="準備中...")
-        status_bar = ttk.Label(self, textvariable=self.status_var, relief=tk.SUNKEN, anchor=tk.W, padding=4)
+        status_bar = self.status_bar = ttk.Label(self, textvariable=self.status_var, relief=tk.SUNKEN, anchor=tk.W, padding=4)
         status_bar.pack(fill=tk.X, side=tk.BOTTOM)
+        self._apply_ui_colors()
+
+    def _apply_ui_colors(self):
+        """いまの見た目(色)を、メインウインドウの部品に行きわたらせる(起動のときと、見た目を変えたとき)"""
+        classic = ui_theme_key() == UI_THEME_CLASSIC
+        tags = (("tree", "converted_yes", "ok_bg", "ok_fg"), ("tree", "converted_no", "todo_bg", "todo_fg"),
+                ("done_tree", "sorted", "ok_bg", "ok_fg"), ("done_tree", "unsorted", "warn_bg", "warn_fg"),
+                ("done_tree", "unknown", "ng_bg", "ng_fg"))
+        for name, tag, background, foreground in tags:
+            tree = getattr(self, name, None)
+            if tree is not None:
+                tree.tag_configure(tag, background=ui_color(background), foreground=ui_color(foreground))
+        bar = getattr(self, "status_bar", None)
+        if bar is not None:
+            if classic:
+                bar.configure(relief=tk.SUNKEN, background="", foreground="", padding=4)
+            else:
+                bar.configure(relief=tk.FLAT, background=ui_color("head"), foreground=ui_color("muted"), padding=(10, 5))
+        log = getattr(self, "log_text", None)
+        if log is not None:
+            if classic:
+                log.configure(relief=tk.SUNKEN, borderwidth=1, highlightthickness=0, padx=1, pady=1)
+            else:
+                log.configure(relief=tk.FLAT, borderwidth=0, highlightthickness=1, highlightbackground=ui_color("line"),
+                              highlightcolor=ui_color("accent"), padx=8, pady=6)
+
+    def _set_ui_theme(self):
+        """「設定」→「見た目(色)」で選んだとき"""
+        key = normalize_ui_theme(self.ui_theme_var.get())
+        self.settings[UI_THEME_SETTING] = key
+        save_settings(self.settings)
+        apply_ui_theme(self, key)
+        self._apply_ui_colors()
+        self._append_log(f"[見た目] 「{UI_THEMES[key]['label']}」にしました(開いたままのほかの画面は、開きなおすと、色がそろいます)")
 
     def _build_menu(self):
         """たまにしか使わない機能は、メニューバーにまとめる"""
@@ -9037,6 +9408,11 @@ class App(tk.Tk):
         settings_menu.add_cascade(label="エンコーダー(映像の圧縮に使うもの)", menu=encoder_menu)
         settings_menu.add_command(label="再生ソフトを選ぶ...", command=self._choose_player)
         settings_menu.add_command(label="再生ソフトの指定を解除", command=self._reset_player)
+        theme_menu = tk.Menu(settings_menu, tearoff=0)
+        self.ui_theme_var = tk.StringVar(value=ui_theme_key())
+        for key in UI_THEME_ORDER:
+            theme_menu.add_radiobutton(label=UI_THEMES[key]["label"], value=key, variable=self.ui_theme_var, command=self._set_ui_theme)
+        settings_menu.add_cascade(label="見た目(色)", menu=theme_menu)
         settings_menu.add_separator()
         self.force_cuda_var = tk.BooleanVar(value=self.settings.get("force_cuda", "0") == "1")
         settings_menu.add_checkbutton(
@@ -9771,13 +10147,13 @@ class App(tk.Tk):
         ttk.Label(fbar, text="番組名で絞り込み:").pack(side=tk.LEFT)
         ttk.Entry(fbar, textvariable=self.done_filter_var, width=40).pack(side=tk.LEFT, padx=(6, 4))
         ttk.Button(fbar, text="クリア", command=lambda: self.done_filter_var.set("")).pack(side=tk.LEFT)
-        ttk.Label(fbar, text="(スペース区切りで複数語。番組名・ファイル名が対象)", foreground="#888888").pack(
+        ttk.Label(fbar, text="(スペース区切りで複数語。番組名・ファイル名が対象)", foreground=ui_color("muted")).pack(
             side=tk.RIGHT)
         self.done_filter_var.trace_add("write", lambda *_a: self._render_done())
         self.done_info_var = tk.StringVar(value="")
-        ttk.Label(tab, textvariable=self.done_info_var, foreground="#555555", padding=(8, 0, 8, 2)).pack(fill=tk.X)
+        ttk.Label(tab, textvariable=self.done_info_var, foreground=ui_color("muted"), padding=(8, 0, 8, 2)).pack(fill=tk.X)
         ttk.Label(tab, text="「サブフォルダも検索する」のチェックに従って、対象フォルダ内のmkv/mp4を探します(「仕分け」フォルダ内は仕分け済みとして表示)。",
-                  foreground="#555555", padding=(8, 0, 8, 2)).pack(fill=tk.X)
+                  foreground=ui_color("muted"), padding=(8, 0, 8, 2)).pack(fill=tk.X)
 
         frame = ttk.Frame(tab, padding=(8, 0, 8, 4))
         frame.pack(fill=tk.BOTH, expand=True)
@@ -9795,9 +10171,9 @@ class App(tk.Tk):
             ("date", "放送日", 0, 0), ("where", "場所", 0, 0), ("state", "仕分け", 0, 0))}
         self._done_sort: Tuple[str, bool] = ("", True)
         self._done_all: List[dict] = []
-        self.done_tree.tag_configure("sorted", background="#c6efce", foreground="#006100")
-        self.done_tree.tag_configure("unsorted", background="#fff2cc", foreground="#7f6000")
-        self.done_tree.tag_configure("unknown", background="#ffc7ce", foreground="#9c0006")
+        self.done_tree.tag_configure("sorted", background=ui_color("ok_bg"), foreground=ui_color("ok_fg"))
+        self.done_tree.tag_configure("unsorted", background=ui_color("warn_bg"), foreground=ui_color("warn_fg"))
+        self.done_tree.tag_configure("unknown", background=ui_color("ng_bg"), foreground=ui_color("ng_fg"))
         vsb = ttk.Scrollbar(frame, orient="vertical", command=self.done_tree.yview)
         self.done_tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
@@ -12724,8 +13100,8 @@ class App(tk.Tk):
         report_vsb.pack(side=tk.RIGHT, fill=tk.Y)
         report_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        report_tree.tag_configure("file_fail", foreground="#9c0006")
-        report_tree.tag_configure("file_warn", foreground="#9c6500")
+        report_tree.tag_configure("file_fail", foreground=ui_color("ng_fg"))
+        report_tree.tag_configure("file_warn", foreground=ui_color("warn_fg"))
 
         # ツリーの各項目のiid -> {"seconds":..., "source_path":..., "output_path":...}
         # (ファイル行・種類行は seconds=None、時刻行だけ実際の秒数が入る)
