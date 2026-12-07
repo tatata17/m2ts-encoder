@@ -2,6 +2,8 @@
 #   入る / 同梱の Python で tkinter とアプリの自動テストが動く / アプリが起動する /
 #   新しい版が入っていれば上書きしない / アンインストールで消える
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"          # Python の表示を UTF-8 に(日本語の表示で止まらないように)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
 $setup = Join-Path $here "build\out\m2ts-encoder-setup.exe"

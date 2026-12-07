@@ -4,6 +4,8 @@
 #   3) アイコンを作る
 #   4) Inno Setup でまとめる → build\out\m2ts-encoder-setup.exe
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"          # Python の表示を UTF-8 に(日本語の表示で止まらないように)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
 $build = Join-Path $here "build"
