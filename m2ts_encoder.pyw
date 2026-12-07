@@ -1869,8 +1869,16 @@ STREAM_EARLY_END_SECONDS = 60.0
 # ffmpeg/ffprobeに先頭のこれだけ(データ量・時間)を調べさせる。標準の設定だと、先頭の数秒でストリームを
 # 確定してしまうため、本編に入ってから始まる音声が「無い」ものとして扱われる。
 WIDE_PROBE_ARGS = ["-probesize", "500M", "-analyzeduration", "500M"]
-# 字幕のパケットの間がこれ以上空く(まばらな字幕)と、同時に入れた時にエンコードが止まる
-SUBTITLE_SPARSE_GAP_SECONDS = 300.0
+# 字幕のパケットの間がこれ以上空く(まばらな字幕)と、同時に入れた時に、空いている間だけ映像の書き出しが
+# 半分の速さになり、デコード済みの映像がメモリにたまる(2分空くと約1分ぶん。5分空くとメモリ不足で失敗する)。
+# 放送そのままの録画は、字幕が出ない場面でも、字幕の管理データが15秒以内の間隔で入っている。
+SUBTITLE_SPARSE_GAP_SECONDS = 20.0
+
+
+def _fmt_gap(seconds: float) -> str:
+    """パケットの空きを、画面に出す書き方にする(2分未満は秒、それ以上は分)"""
+    seconds = round(seconds)
+    return f"{seconds:.0f}秒" if seconds < 120 else f"約{seconds / 60:.0f}分"
 
 
 def parse_packet_times(lines) -> Dict[int, Tuple[float, float]]:
@@ -2204,8 +2212,8 @@ def resolve_auto_options(
                     )
                 else:
                     sub_early_note = (
-                        f"字幕 s:{sparse[0]} は {_sparse_gap(subs[sparse[0]]) / 60:.0f}分以上パケットが空きます"
-                        "(まばらな字幕は同時に入れるとエンコードが止まるため)"
+                        f"字幕 s:{sparse[0]} は 最大で{_fmt_gap(_sparse_gap(subs[sparse[0]]))}パケットが空きます"
+                        "(まばらな字幕は同時に入れると映像がメモリにたまり、エンコードが止まるため)"
                     )
         else:
             o["subs"] = False
@@ -3800,7 +3808,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.07.2"
+APP_VERSION = "2026.12.08.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5

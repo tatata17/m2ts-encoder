@@ -37,6 +37,43 @@ def judge(streams, options=AUTO):
     return resolved, notes, m.build_ffmpeg_command(resolved)[0]
 
 
+def plain(sub_more):
+    """映像1本・音声1本・字幕1本の、ふつうの録画(約100分)"""
+    return [
+        stream(0, "video", 0x100, 360000, last_time=6004.0),
+        stream(1, "audio", 0x110, 280000, last_time=6004.0),
+        stream(2, "subtitle", 0x130, 4885, **sub_more),
+    ]
+
+
+class SparseSubtitles(Case):
+    def test_regular_broadcast_is_encoded_together(self):
+        """放送そのままの録画(字幕の管理データが15秒以内の間隔で入っている)は、これまでどおり同時に入れる"""
+        o, notes, command = judge(plain({"last_time": 6004.0, "max_gap": 15.0}))
+        self.assertFalse(o.get("sub_postmux"))
+        self.assertIn("-map 0:s", command)
+
+    def test_two_minute_gap_is_merged_afterwards(self):
+        """字幕が2分空く録画は、字幕を後から合体する(同時に入れると、空いている間、映像がメモリにたまる)"""
+        o, notes, command = judge(plain({"last_time": 6004.0, "max_gap": 119.9}))
+        self.assertTrue(o["sub_postmux"])
+        self.assertNotIn("0:s", command)
+        self.assertTrue(any("最大で約2分" in note for note in notes))
+
+    def test_gap_just_under_five_minutes(self):
+        """5分にわずかに足りない空き(299.9秒)も、後から合体する(以前は5分を超えたときだけだった)"""
+        o, _notes, _command = judge(plain({"last_time": 6004.0, "max_gap": 299.9}))
+        self.assertTrue(o["sub_postmux"])
+
+    def test_thirty_second_gap(self):
+        o, notes, _command = judge(plain({"last_time": 6004.0, "max_gap": 29.9}))
+        self.assertTrue(o["sub_postmux"])
+        self.assertTrue(any("最大で30秒" in note for note in notes))
+
+    def test_gap_format(self):
+        self.assertEqual([m._fmt_gap(v) for v in (29.9, 119.4, 119.9, 299.9)], ["30秒", "119秒", "約2分", "約5分"])
+
+
 class TwoVideos(Case):
     def test_content_on_the_second_set(self):
         """本編がサブチャンネル(2本目の映像)にあるとき、その映像と、同じ組の音声・字幕だけを入れる"""
