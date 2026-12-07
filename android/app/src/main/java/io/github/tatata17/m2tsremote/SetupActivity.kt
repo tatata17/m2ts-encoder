@@ -1,6 +1,8 @@
 package io.github.tatata17.m2tsremote
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.MenuItem
@@ -14,6 +16,27 @@ import android.widget.TextView
 
 /** PC のアドレスと合言葉を入れる画面 */
 class SetupActivity : Activity() {
+    companion object {
+        private const val REQUEST_SCAN = 1
+
+        /**
+         * QR コードの中身(m2tsremote://connect?a=アドレス&c=合言葉)から、アドレスと合言葉を取り出す。
+         * 形がちがえば、null。
+         */
+        fun parseLink(text: String?): Pair<String, String>? {
+            if (text.isNullOrBlank()) return null
+            return try {
+                val uri = Uri.parse(text.trim())
+                if (uri.scheme != "m2tsremote" || uri.host != "connect") return null
+                val address = uri.getQueryParameter("a")?.trim().orEmpty()
+                val code = uri.getQueryParameter("c")?.trim().orEmpty()
+                if (address.isEmpty() || code.isEmpty()) null else Pair(address, code)
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+
     private lateinit var addressEdit: EditText
     private lateinit var codeEdit: EditText
     private lateinit var resultText: TextView
@@ -29,8 +52,17 @@ class SetupActivity : Activity() {
         }
         column.addView(TextView(this).apply {
             text = "PC の m2ts-encoder で、「ツール」→「プラグイン」→「スマホから操作する...」を開くと、" +
-                "ここに入れるアドレスと合言葉が出ます。\nスマホと PC の両方で、Tailscale をつないでおいてください。"
+                "QR コードと、アドレス・合言葉が出ます。\nスマホと PC の両方で、Tailscale をつないでおいてください。"
             textSize = 14f
+        })
+        column.addView(Button(this).apply {
+            text = "QR コードを読み取る(かんたん)"
+            setOnClickListener { startActivityForResult(Intent(this@SetupActivity, ScanActivity::class.java), REQUEST_SCAN) }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        column.addView(TextView(this).apply {
+            text = "または、手で入れます"
+            textSize = 13f
+            setPadding(0, dp(14), 0, 0)
         })
         column.addView(label("PC のアドレス(例: 100.101.102.103:8722)"))
         addressEdit = EditText(this).apply {
@@ -54,6 +86,25 @@ class SetupActivity : Activity() {
         resultText = TextView(this).apply { textSize = 15f }
         column.addView(resultText, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         setContentView(ScrollView(this).apply { addView(column) })
+        useLink(intent?.dataString)             // ほかの QR コードのアプリから、リンクで開かれたとき
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        useLink(intent?.dataString)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_SCAN && resultCode == RESULT_OK) useLink(data?.getStringExtra(ScanActivity.EXTRA_TEXT))
+    }
+
+    /** 読み取ったものを欄に入れて、そのままつないでみる */
+    private fun useLink(text: String?) {
+        val found = parseLink(text) ?: return
+        addressEdit.setText(found.first)
+        codeEdit.setText(found.second)
+        test()
     }
 
     private fun label(text: String) = TextView(this).apply {

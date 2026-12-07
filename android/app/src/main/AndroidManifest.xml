@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -25,7 +28,16 @@
         </activity>
         <activity android:name=".LogActivity" android:label="@string/log_title" android:parentActivityName=".MainActivity" />
         <activity android:name=".SetupActivity" android:label="@string/setup_title" android:parentActivityName=".MainActivity"
-            android:windowSoftInputMode="adjustResize" />
+            android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
+            <!-- QR コードを、ほかのアプリで読み取ったとき(m2tsremote://connect?...)にも、ここが開く -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="m2tsremote" android:host="connect" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ScanActivity" android:parentActivityName=".SetupActivity" android:screenOrientation="portrait" />
 
         <service
             android:name=".WatchService"

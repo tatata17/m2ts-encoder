@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.tatata17.m2tsremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -51,4 +51,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // QR コードを読み取る(ZXing の、読み取りの計算の部分だけ。カメラの扱いは、アプリの中に書いてある)
+    implementation("com.google.zxing:core:3.5.3")
 }
