@@ -691,6 +691,9 @@ class MainActivity : Activity() {
             logAfter = 0; logBuffer.setLength(0); browsePath = null; browseData = null; selected.clear()
             applyState(json)
             showTab("rec")
+            // ここから、PC の状態を、くり返し読みにいく(これが無いと、つないだ直後は、アプリを開きなおすまで、PC の変化が出なかった)
+            handler.removeCallbacks(stateTick)
+            if (resumed) handler.postDelayed(stateTick, STATE_INTERVAL_MS)
         }, { message ->
             setEnabledLook(testButton, true)
             setupResult.setTextColor(cBad)
@@ -747,8 +750,10 @@ class MainActivity : Activity() {
         showStatus()
         showRows()
         if (first || folderChanged) {
+            if (folderChanged && !first) { browsePath = null; browseData = null }      // PC の側で対象フォルダが変わった: フォルダのページも、そこから見なおす
             renderFolder()
             if (tab == "folder" && browsePath == null) browse(json.optString("folder"))
+            updateAction()
         }
 
         val result = json.optJSONObject("result")
