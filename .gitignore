@@ -1,2 +1,9 @@
 __pycache__/
 *.pyc
+
+# アプリを動かしたときにできるもの(リポジトリには入れない)
+TsSplitter.exe
+rplsinfo.exe
+ffmpeg.exe
+ffprobe.exe
+ログ/
