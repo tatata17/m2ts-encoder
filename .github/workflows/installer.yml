@@ -1,0 +1,58 @@
+name: インストーラー(Windows)
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "installer/**"
+      - "m2ts_encoder.pyw"
+      - ".github/workflows/installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: インストーラーを作る
+        shell: pwsh
+        run: ./installer/build.ps1
+
+      - name: 入れて確かめる
+        shell: pwsh
+        run: ./installer/smoke_test.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m2ts-encoder-setup
+          path: installer/build/out/m2ts-encoder-setup.exe
+
+      # main に入ったら、Releases の「setup」に置く(いつも同じ場所。中身を入れかえる)
+      - name: Releases に置く
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path m2ts_encoder.pyw -Pattern '^APP_VERSION = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $notes = "m2ts エンコーダーのインストーラーです(アプリ本体 $version と、動かすための Python 入り)。`n`n" +
+                   "m2ts-encoder-setup.exe をダウンロードして、実行してください。Python を別に入れる必要は、ありません。`n" +
+                   "入れたあとの更新は、これまでどおり、アプリの中の「アップデートを確認」でできます。`n`n" +
+                   "使い方: https://tatata17.github.io/m2ts-encoder/"
+          gh release view setup *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload setup installer/build/out/m2ts-encoder-setup.exe --clobber
+            gh release edit setup --title "m2ts エンコーダー インストーラー" --notes $notes
+          } else {
+            gh release create setup installer/build/out/m2ts-encoder-setup.exe --target $env:GITHUB_SHA --title "m2ts エンコーダー インストーラー" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Releases に置けませんでした" }
