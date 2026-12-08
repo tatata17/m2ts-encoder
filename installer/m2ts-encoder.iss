@@ -133,12 +133,11 @@ end;
 // ---- どの Python で動かすか -------------------------------------------------
 // ふつうは、同梱の Python を {app}\python に入れる。この PC に、条件に合う Python がすでにあるときだけ、
 // 「それを使う」を選べるページを出す(はじめの選択は、同梱のほう)。
-//   条件: 3.13 以降 / tkinter が入っている / pythonw.exe がある / Microsoft Store 版ではない
+//   条件: 正式版の 3.13 以降(64bit) / tkinter が入っている / pythonw.exe がある / Microsoft Store 版ではない
 //   (Store 版は、設定やプラグインの置き場所が別の場所に付けかえられるので、対象にしない)
 // コマンドラインの /PYTHONEXE="…\python.exe" で、使う Python を名指しできる。/PYTHONEXE=bundled で、同梱を使う。
 var
-  ExistingDir: String;            // 使える Python のフォルダ(無ければ空)
-  ExistingVersion: String;
+  FoundDirs, FoundVersions: TArrayOfString;      // 使える Python(見つけた順。多くて 4 つ)
   PythonPage: TInputOptionWizardPage;
 
 function CheckPython(const Dir: String; var Version: String): Boolean;
@@ -155,14 +154,39 @@ begin
     Exit;
   OutFile := ExpandConstant('{tmp}\pyver.txt');
   DeleteFile(OutFile);
+  // 正式版(final)の 3.13 以降・64bit・tkinter 入り、だけを通す
   if not Exec(AddBackslash(Dir) + 'python.exe',
-      '-c "import sys, tkinter; open(sys.argv[1], ''w'').write(''%d.%d.%d'' % sys.version_info[:3]); sys.exit(0 if sys.version_info >= (3, 13) and sys.maxsize > 2**32 else 3)" "' + OutFile + '"',
+      '-c "import sys, tkinter; open(sys.argv[1], ''w'').write(''%d.%d.%d'' % sys.version_info[:3]); sys.exit(0 if sys.version_info >= (3, 13) and sys.version_info.releaselevel == ''final'' and sys.maxsize > 2**32 else 3)" "' + OutFile + '"',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then
     Exit;
   if LoadStringsFromFile(OutFile, Lines) and (GetArrayLength(Lines) > 0) then
     Version := Lines[0];
   Log('Python の候補: ' + Dir + ' / 版 ' + Version + ' / 結果 ' + IntToStr(Code));
   Result := (Code = 0);
+end;
+
+// 候補に足す(同じフォルダは、足さない)。足した場所(すでにあれば、その場所)を返す。入らなければ -1
+function AddFound(const Dir, Version: String): Integer;
+var
+  I, N: Integer;
+begin
+  N := GetArrayLength(FoundDirs);
+  for I := 0 to N - 1 do
+    if CompareText(FoundDirs[I], Dir) = 0 then
+    begin
+      Result := I;
+      Exit;
+    end;
+  if N >= 4 then
+  begin
+    Result := -1;
+    Exit;
+  end;
+  SetArrayLength(FoundDirs, N + 1);
+  SetArrayLength(FoundVersions, N + 1);
+  FoundDirs[N] := Dir;
+  FoundVersions[N] := Version;
+  Result := N;
 end;
 
 procedure LookInRegistry(Root: Integer);
@@ -173,16 +197,13 @@ var
 begin
   if not RegGetSubkeyNames(Root, 'Software\Python\PythonCore', Names) then
     Exit;
-  for I := 0 to GetArrayLength(Names) - 1 do
+  for I := GetArrayLength(Names) - 1 downto 0 do      // 新しい版から
   begin
     if RegQueryStringValue(Root, 'Software\Python\PythonCore\' + Names[I] + '\InstallPath', '', Dir) then
     begin
       Dir := RemoveBackslashUnlessRoot(Dir);
-      if CheckPython(Dir, Version) and ((ExistingDir = '') or IsNewer(Version, ExistingVersion)) then
-      begin
-        ExistingDir := Dir;
-        ExistingVersion := Version;
-      end;
+      if CheckPython(Dir, Version) then
+        AddFound(Dir, Version);
     end;
   end;
 end;
@@ -190,11 +211,9 @@ end;
 procedure InitializeWizard;
 var
   Forced, Previous, Version: String;
-  PreferExisting: Boolean;
+  I, Prefer: Integer;
 begin
-  ExistingDir := '';
-  ExistingVersion := '';
-  PreferExisting := False;
+  Prefer := -1;
   Forced := ExpandConstant('{param:PYTHONEXE|}');
   if Lowercase(Forced) = 'bundled' then
   begin
@@ -204,48 +223,51 @@ begin
   if Forced <> '' then
   begin
     if CheckPython(RemoveBackslashUnlessRoot(ExtractFileDir(Forced)), Version) then
-    begin
-      ExistingDir := RemoveBackslashUnlessRoot(ExtractFileDir(Forced));
-      ExistingVersion := Version;
-      PreferExisting := True;
-    end
+      Prefer := AddFound(RemoveBackslashUnlessRoot(ExtractFileDir(Forced)), Version)
     else
       Log('Python: 指定された Python は使えないので、同梱を使う: ' + Forced);
   end
   else
   begin
-    LookInRegistry(HKEY_CURRENT_USER);
-    LookInRegistry(HKEY_LOCAL_MACHINE);
     // 前に入れたとき「この PC の Python を使う」を選んでいて、その Python がまだ使えるなら、同じ選択から始める
     Previous := GetPreviousData('ExistingPython', '');
     if (Previous <> '') and CheckPython(Previous, Version) then
-    begin
-      ExistingDir := Previous;
-      ExistingVersion := Version;
-      PreferExisting := True;
-    end;
+      Prefer := AddFound(Previous, Version);
+    LookInRegistry(HKEY_CURRENT_USER);
+    LookInRegistry(HKEY_LOCAL_MACHINE);
   end;
-  if ExistingDir = '' then
+  if GetArrayLength(FoundDirs) = 0 then
   begin
     Log('Python: 使える Python が見つからないので、同梱を使う');
     Exit;
   end;
   PythonPage := CreateInputOptionPage(wpSelectDir,
     'アプリを動かす Python', 'この PC に、使える Python が見つかりました。',
-    'どちらの Python で、アプリを動かしますか?' + #13#10 +
-    '迷ったら、上のままにしてください(この PC の Python を消したり入れかえたりしても、アプリが動かなくならないため)。',
+    'どの Python で、アプリを動かしますか?' + #13#10 +
+    '迷ったら、いちばん上のままにしてください(この PC の Python を消したり入れかえたりしても、アプリが動かなくならないため)。',
     True, False);
   PythonPage.Add('アプリ専用の Python を入れる(おすすめ。約 120 MB 使います)');
-  PythonPage.Add('この PC の Python を使う: ' + ExistingDir + '(' + ExistingVersion + ')');
-  if PreferExisting then
-    PythonPage.Values[1] := True
-  else
-    PythonPage.Values[0] := True;
+  for I := 0 to GetArrayLength(FoundDirs) - 1 do
+    PythonPage.Add('この PC の Python ' + FoundVersions[I] + ' を使う: ' + FoundDirs[I]);
+  PythonPage.Values[Prefer + 1] := True;
+end;
+
+// 選ばれた、この PC の Python のフォルダ(同梱を使うときは、空)
+function ChosenDir: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  if PythonPage = nil then
+    Exit;
+  for I := 0 to GetArrayLength(FoundDirs) - 1 do
+    if PythonPage.Values[I + 1] then
+      Result := FoundDirs[I];
 end;
 
 function UseExistingPython: Boolean;
 begin
-  Result := (ExistingDir <> '') and (PythonPage <> nil) and PythonPage.Values[1];
+  Result := ChosenDir <> '';
 end;
 
 function UseBundledPython: Boolean;
@@ -256,7 +278,7 @@ end;
 function PythonwPath(Param: String): String;
 begin
   if UseExistingPython then
-    Result := AddBackslash(ExistingDir) + 'pythonw.exe'
+    Result := AddBackslash(ChosenDir) + 'pythonw.exe'
   else
     Result := ExpandConstant('{app}\python\pythonw.exe');
 end;
@@ -264,17 +286,14 @@ end;
 function PythonExePath(Param: String): String;
 begin
   if UseExistingPython then
-    Result := AddBackslash(ExistingDir) + 'python.exe'
+    Result := AddBackslash(ChosenDir) + 'python.exe'
   else
     Result := ExpandConstant('{app}\python\python.exe');
 end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
-  if UseExistingPython then
-    SetPreviousData(PreviousDataKey, 'ExistingPython', ExistingDir)
-  else
-    SetPreviousData(PreviousDataKey, 'ExistingPython', '');
+  SetPreviousData(PreviousDataKey, 'ExistingPython', ChosenDir);
 end;
 
 function ShouldInstallApp: Boolean;
