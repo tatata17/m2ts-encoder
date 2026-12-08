@@ -139,7 +139,7 @@ end;
 var
   ExistingDir: String;            // 使える Python のフォルダ(無ければ空)
   ExistingVersion: String;
-  PythonPage: TInputOptionPage;
+  PythonPage: TInputOptionWizardPage;
 
 function CheckPython(const Dir: String; var Version: String): Boolean;
 var
