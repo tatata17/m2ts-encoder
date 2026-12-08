@@ -53,6 +53,8 @@ class Row(json: JSONObject) {
     val preset: String = json.optString("preset")
     val status: String = json.optString("status")
     val diag: String = json.optString("diag")
+    /** 変換済みで、元のファイル(m2ts など)を削除してよい行(PC の側の判定) */
+    val deletable: Boolean = json.optBoolean("deletable")
 }
 
 /**
@@ -103,6 +105,7 @@ class MainActivity : Activity() {
 
     private lateinit var resultCard: LinearLayout
     private lateinit var resultText: TextView
+    private lateinit var deleteButton: Button
     private lateinit var logText: TextView
     private lateinit var logScroll: ScrollView
 
@@ -384,6 +387,9 @@ class MainActivity : Activity() {
             refreshRows()
         }
         block(top, buttonRow(onlyNewButton, selectAllButton), 8)
+        deleteButton = secondaryButton("") { confirmDelete() }
+        deleteButton.setTextColor(cBad)
+        block(top, deleteButton, 8)
         recCount = label("", 13f, cSub)
         block(top, recCount, 8)
         recList = ListView(this).apply {
@@ -418,6 +424,10 @@ class MainActivity : Activity() {
         val all = shownRows.isNotEmpty() && shownRows.all { it.id in selected }
         selectAllButton.text = if (all) "選択を解除" else "すべて選択(${shownRows.size} 件)"
         setEnabledLook(selectAllButton, shownRows.isNotEmpty())
+        val targets = deleteTargets()
+        deleteButton.text = if (selected.isNotEmpty()) "選んだうち変換済み ${targets.size} 件の元ファイルを削除" else "変換済み ${targets.size} 件の元ファイルを削除"
+        deleteButton.visibility = if (state == null) View.GONE else View.VISIBLE
+        deleteButton.alpha = if (targets.isEmpty()) 0.45f else 1f
         val waiting = allRows.count { it.preset.isNotEmpty() }
         val parts = ArrayList<String>()
         parts.add("${shownRows.size} 件")
@@ -516,6 +526,22 @@ class MainActivity : Activity() {
         return logScroll
     }
 
+    /**
+     * ログの文字を入れかえる。入れかえると、表示がいちばん上へ飛んでしまう(文字を選べる欄は、入れかえのたびに先頭へ戻るため)ので、
+     * 見ていた位置へ戻す。いちばん下を見ていたときだけ、新しい行に合わせて下へ進める。文字を選んでいる間は、入れかえない(次の回にまとめて出す)。
+     */
+    private fun showLogText(atBottom: Boolean, keepY: Int) {
+        if (logText.hasSelection()) return
+        logText.text = logBuffer.toString()
+        val place = Runnable {
+            val bottom = maxOf(0, logScroll.getChildAt(0).height - logScroll.height)
+            logScroll.scrollTo(0, if (atBottom) bottom else minOf(keepY, bottom))
+        }
+        logScroll.scrollTo(0, keepY)
+        logScroll.post(place)
+        logScroll.postDelayed(place, 60)        // 文字の並べなおしが遅れて終わったときのために、もう一度
+    }
+
     private fun loadLog() {
         handler.removeCallbacks(logTick)
         if (!resumed || tab != "log" || loadingLog || !Prefs.isSet(this)) return
@@ -530,11 +556,11 @@ class MainActivity : Activity() {
             } else {
                 val lines = json.optJSONArray("lines")
                 val atBottom = logScroll.scrollY + logScroll.height >= logScroll.getChildAt(0).height - dp(60)
+                val keepY = logScroll.scrollY
                 if (lines != null && lines.length() > 0) {
                     for (i in 0 until lines.length()) logBuffer.append(lines.optString(i)).append('\n')
                     if (logBuffer.length > LOG_MAX_CHARS) logBuffer.delete(0, logBuffer.length - LOG_MAX_CHARS)
-                    logText.text = logBuffer
-                    if (atBottom) logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+                    showLogText(atBottom, keepY)
                 } else if (logBuffer.isEmpty()) {
                     logText.text = "(まだ、ログはありません)"
                 }
@@ -860,6 +886,73 @@ class MainActivity : Activity() {
                 send("/api/start", JSONObject().put("ids", JSONArray(ids)).put("preset", preset), "エンコードを始めました") { selected.clear() }
             }
             .show()
+    }
+
+    /** 元のファイルを削除する対象: 選んでいればその中の、選んでいなければ一覧に出ている中の、変換済みの行 */
+    private fun deleteTargets(): List<Row> =
+        (if (selected.isNotEmpty()) allRows.filter { it.id in selected } else shownRows).filter { it.deletable }
+
+    /** 変換済みの録画の、元のファイル(m2ts など)を PC から削除する。確かめてから頼む */
+    private fun confirmDelete() {
+        val current = state ?: return
+        if (busy) return
+        if (!current.has("can_delete")) {
+            alert("PC のプラグインが古いです", "PC の m2ts-encoder で、「ツール」→「プラグインを更新...」から、「スマホから操作する」を新しい版にしてください。")
+            return
+        }
+        if (!current.optBoolean("can_delete")) {
+            alert("PC の側で、許されていません",
+                "まちがって消さないように、スマホからの削除は、最初はできないようにしてあります。\n\n" +
+                "PC の m2ts-encoder で「ツール」→「プラグイン」→「スマホから操作する...」を開いて、" +
+                "「スマホから、変換済みの元ファイル(m2ts など)を削除できるようにする」にチェックを入れてください。")
+            return
+        }
+        if (current.optBoolean("encoding") || current.optBoolean("scanning")) { toast("エンコード中・スキャン中は、削除できません"); return }
+        val targets = deleteTargets()
+        if (targets.isEmpty()) {
+            toast(if (selected.isNotEmpty()) "選んだ中に、変換済みの録画がありません"
+                  else if (onlyNew) "変換済みの録画は、出ていません(「未変換だけ」を外すと出ます)" else "変換済みの録画が、ありません")
+            return
+        }
+        val names = StringBuilder()
+        targets.take(8).forEach { names.append("・").append(it.program.ifBlank { it.file }).append('\n') }
+        if (targets.size > 8) names.append("…ほか ${targets.size - 8} 件\n")
+        val skipped = if (selected.isNotEmpty()) selected.size - targets.size else 0
+        AlertDialog.Builder(this)
+            .setTitle("元ファイルを ${targets.size} 件、削除しますか")
+            .setMessage("PC にある、変換済みの録画の元のファイル(m2ts / ts)を削除します。\n" +
+                "ごみ箱には入らず、元に戻せません。変換後の mkv / mp4 は消しません。\n\n" + names +
+                (if (skipped > 0) "\n選んだうち $skipped 件は、変換済みでないので、削除しません。" else ""))
+            .setNegativeButton("やめる", null)
+            .setPositiveButton("削除する") { _, _ -> sendDelete(targets.map { it.id }) }
+            .show()
+    }
+
+    private fun sendDelete(ids: List<String>) {
+        if (busy) return
+        busy = true
+        updateAction(); showStatus()
+        Background.run({ Api.from(this).post("/api/delete", JSONObject().put("ids", JSONArray(ids))) }, { json ->
+            busy = false
+            selected.removeAll(ids.toSet())
+            val deleted = json.optInt("deleted")
+            val left = StringBuilder()
+            for (key in listOf("skipped", "errors")) {
+                val array = json.optJSONArray(key) ?: continue
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    left.append("・").append(item.optString("file")).append(": ").append(item.optString("reason")).append('\n')
+                }
+            }
+            if (left.isEmpty()) toast("$deleted 件の元ファイルを削除しました")
+            else alert("$deleted 件を削除しました", "次のものは、削除しませんでした。\n\n$left")
+            loadState()
+        }, { message ->
+            busy = false
+            updateAction(); showStatus()
+            alert("削除できませんでした", message)
+            loadState()
+        })
     }
 
     private fun confirmStop() {

@@ -3,7 +3,7 @@
 外出先のスマホから、Tailscale ごしに、PC の m2ts-encoder を操作するアプリです。
 PC の側には、プラグイン「スマホから操作する」(`remote_control_plugin.py`)を入れます。
 
-- できること: 一覧を見る / 選んでエンコードを始める・止める / 進み具合とログを見る / フォルダを選んでスキャンしなおす / 終わったら通知
+- できること: 一覧を見る / 選んでエンコードを始める・止める / 進み具合とログを見る / フォルダを選んでスキャンしなおす / 終わったら通知 / 変換済みの録画の元ファイル(m2ts・ts)を削除する(PC のプラグインの画面で、許したときだけ)
 - APK は、[Releases](https://github.com/tatata17/m2ts-encoder/releases) の `remote-v…` から入れます
 - 使い方は、[プラグインのページ](https://tatata17.github.io/m2ts-encoder/plugins.html)にあります
 
