@@ -10,8 +10,12 @@ $setup = Join-Path $here "build\out\m2ts-encoder-setup.exe"
 $dir = Join-Path $env:RUNNER_TEMP "m2ts-install"
 $name = "m2ts エンコーダー"
 
-function Install {
-    $process = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon", "/DIR=`"$dir`"" -Wait -PassThru
+function Install($extra) {
+    $log = Join-Path $env:RUNNER_TEMP "setup.log"
+    $arguments = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon", "/DIR=`"$dir`"", "/LOG=`"$log`"")
+    if ($extra) { $arguments += $extra }
+    $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+    Get-Content $log | Select-String "Python" | ForEach-Object { Write-Host "  $($_.Line)" }
     if ($process.ExitCode -ne 0) { throw "インストーラーが、失敗しました($($process.ExitCode))" }
 }
 function Check($condition, $what) {
@@ -64,6 +68,31 @@ $text = [regex]::Replace($text, '(?m)^APP_VERSION = "[^"]+"', 'APP_VERSION = "20
 [IO.File]::WriteAllText($app, $text, [Text.UTF8Encoding]::new($false))
 Install
 Check (-not (Select-String -Path $app -Pattern '^APP_VERSION = "2020\.01\.01\.1"' -Quiet)) "古い版が入っていれば、上書きする"
+
+# 「この PC の Python を使う」で入れなおす: 同梱の Python は入らず、ショートカットが、その Python を指すこと
+$own = (& python -c "import sys; print(sys.base_prefix)").Trim()
+Install "/PYTHONEXE=`"$own\python.exe`""
+Check (-not (Test-Path (Join-Path $dir "python"))) "この PC の Python を使うときは、同梱の Python を入れない(前のものも片づける)"
+Copy-Item -LiteralPath $startMenu -Destination $copy -Force
+$link = $shell.CreateShortcut($copy)
+Write-Host "ショートカット: $($link.TargetPath) $($link.Arguments)"
+Check ((Resolve-Path $link.TargetPath).Path -eq (Resolve-Path (Join-Path $own "pythonw.exe")).Path) "ショートカットが、この PC の pythonw.exe を指している"
+& (Join-Path $own "python.exe") -c "import tkinterdnd2; print('tkinterdnd2 ok')"
+Check ($LASTEXITCODE -eq 0) "この PC の Python に、ドラッグ&ドロップの部品が入った"
+$process = Start-Process -FilePath (Join-Path $own "pythonw.exe") -ArgumentList "`"$app`"" -WorkingDirectory $dir -PassThru
+Start-Sleep -Seconds 12
+Check (-not $process.HasExited) "この PC の Python で、アプリが起動して、12秒たっても動いている"
+Stop-Process -Id $process.Id -Force
+Start-Sleep -Seconds 2
+# 何も指定しないで入れなおすと、前の選択(この PC の Python)のまま
+Install
+Check (-not (Test-Path (Join-Path $dir "python"))) "入れなおしても、前に選んだ Python のまま"
+# 同梱に戻せる
+Install "/PYTHONEXE=bundled"
+Check (Test-Path $pythonw) "同梱の Python に戻せる"
+Copy-Item -LiteralPath $startMenu -Destination $copy -Force
+$link = $shell.CreateShortcut($copy)
+Check ((Resolve-Path $link.TargetPath).Path -eq (Resolve-Path $pythonw).Path) "同梱に戻すと、ショートカットも同梱の pythonw.exe を指す"
 
 # アンインストール(「ログ」フォルダは残す)
 New-Item -ItemType Directory -Force (Join-Path $dir "ログ") | Out-Null
