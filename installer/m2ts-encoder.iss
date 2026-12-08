@@ -36,6 +36,11 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 [Tasks]
 Name: "desktopicon"; Description: "デスクトップにアイコンを作る"; GroupDescription: "追加のアイコン:"
 
+[InstallDelete]
+; 前に入れた Python を、先に片づける(同梱の Python の版を上げたとき、古い版のファイルと混ざらないように)
+Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\__pycache__"
+
 [Files]
 ; アプリを動かす Python(tkinter・pip・tkinterdnd2 入り)。PC に Python が入っていなくても動きます
 Source: "build\python\*"; DestDir: "{app}\python"; Flags: recursesubdirs createallsubdirs ignoreversion
