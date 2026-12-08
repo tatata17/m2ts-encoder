@@ -229,7 +229,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
 <main>
 <section class="hero" id="about">
   <h1>m2ts エンコーダー</h1>
-  <p>TV録画(<code>.m2ts</code> / <code>.rpls</code>)を、<b>一覧表示 → 設定を割り当て → まとめてエンコード → チャンネル別に仕分け</b>できる、Windows用の小さなツールです。<code>m2ts_encoder.pyw</code> 1つだけで動きます。</p>
+  <p>TV録画(<code>.m2ts</code> / <code>.rpls</code>)を、<b>一覧表示 → 設定を割り当て → まとめてエンコード → チャンネル別に仕分け</b>できる、Windows用の小さなツールです。インストーラーで入れられます(Python を別に用意する必要はありません)。</p>
   <ul class="feat">
     <li>番組名・チャンネル・放送日を一覧表示</li>
     <li>「おまかせ」で音声・字幕・インターレースを自動判定してエンコード</li>
@@ -239,41 +239,68 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
     <li>メニューからワンクリックで最新版に更新</li>
   </ul>
   <div class="row">
-    <a class="btn" id="dl" href="https://github.com/tatata17/m2ts-encoder/raw/main/m2ts_encoder.pyw">⬇ m2ts_encoder.pyw をダウンロード</a>
+    <a class="btn" href="https://github.com/tatata17/m2ts-encoder/releases/download/setup/m2ts-encoder-setup.exe">⬇ インストーラーをダウンロード(Windows)</a>
     <span class="ver" id="ver"></span>
   </div>
+  <p class="muted">入れ方は、下の「<a href="#install">必要なものと起動</a>」にあります。インストーラーを使わずに、<code>m2ts_encoder.pyw</code> だけを置いて使うこともできます(<a href="#manual">インストーラーを使わない入れ方</a>)。</p>
   <p><img src="img/screenshot.png" alt="m2ts エンコーダーのメイン画面(検索対象のチェック、番組の一覧、設定の割り当て、エンコード開始のボタンが並んでいます)" width="1227" height="1015" loading="lazy" style="display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px"></p>
   <p class="note"><b class="lb">ヒント</b>ボタンやチェックボックスにマウスを置いて約1.5秒待つと、説明(ツールチップ)が出ます。メニューの項目は、「ヘルプ → メニューの説明」で、全項目の説明を1つの画面にまとめて読めます。</p>
 </section>
 
 <section id="install">
   <h2><span class="n">01</span>必要なものと起動</h2>
+  <p>入れ方は2つあります。<b>インストーラーで入れる方法がおすすめ</b>です。Python を自分で入れる必要がなく、スタートメニューから起動できて、Windows の設定からアンインストールできます。</p>
+  <h3>インストーラーで入れる(おすすめ)</h3>
+  <div class="row">
+    <a class="btn" href="https://github.com/tatata17/m2ts-encoder/releases/download/setup/m2ts-encoder-setup.exe">⬇ インストーラーをダウンロード(Windows)</a>
+  </div>
+  <ol class="steps">
+    <li><code>m2ts-encoder-setup.exe</code> をダウンロードして、実行します。管理者の権限は要りません。「Windows によって PC が保護されました」と出たときは、「詳細情報」→「実行」を押します(個人で配っているソフトのため、出ることがあります)。</li>
+    <li>画面に沿って進めます。PC に Python 3.13 以降が入っているときだけ、「アプリを動かす Python」を選ぶページが出ます。迷ったら、いちばん上(アプリ専用の Python を入れる)のままにしてください。</li>
+    <li>スタートメニュー(作った場合は、デスクトップのアイコン)の「<b>m2ts エンコーダー</b>」から起動します。</li>
+    <li>メニュー「ツール」→「環境セットアップ...」を開いて、「不足しているものを入れる」を押します。<code>ffmpeg.exe</code> と <code>ffprobe.exe</code>(full 版)が入ります。<code>rplsinfo.exe</code> は自動では入らないので、下の表のリンクから入手して、インストール先のフォルダに置きます。</li>
+    <li>画面上部の「フォルダを変更...」で、録画のあるフォルダを選びます。自動でスキャンが始まります。選んだフォルダは覚えていて、次からは、プルダウンの履歴から選べます。</li>
+  </ol>
+  <div class="note"><b class="lb">インストーラーで入れたとき</b>
+    <ul>
+      <li><b>入る場所:</b> <code>%LOCALAPPDATA%\Programs\m2ts-encoder</code>(変えていない場合。エクスプローラーのアドレス欄に貼りつけると開けます)。このページで「<code>m2ts_encoder.pyw</code> と同じフォルダ」と書いてある場所は、ここのことです。<code>rplsinfo.exe</code> や「ログ」フォルダも、ここに置かれます。</li>
+      <li><b>更新:</b> これまでどおり、アプリの中の「ヘルプ」→「アップデートを確認...」でできます。インストーラーを入れなおす必要はありません。</li>
+      <li><b>入れなおし:</b> インストーラーをもう一度実行すると、上書きで入ります(設定・ログ・プラグインは残ります。入っているアプリのほうが新しいときは、アプリ本体は上書きしません)。</li>
+      <li><b>アンインストール:</b> Windows の「設定」→「アプリ」→「インストールされているアプリ」から「m2ts エンコーダー」を選びます。設定(<code>%LOCALAPPDATA%\m2ts_encoder</code>)と「ログ」フォルダは、残ります。</li>
+    </ul>
+  </div>
+<details class="fold" id="manual"><summary>インストーラーを使わない入れ方(<code>m2ts_encoder.pyw</code> だけを置く)</summary>
+  <p>Python を自分で入れて、<code>m2ts_encoder.pyw</code> を好きなフォルダに置いて使う方法です。USB メモリなどに入れて持ち運びたいときや、すでに Python を使っているときに向いています。機能は、インストーラーで入れたときと同じです。</p>
+  <div class="row">
+    <a class="btn ghost" id="dl" href="https://github.com/tatata17/m2ts-encoder/raw/main/m2ts_encoder.pyw">⬇ m2ts_encoder.pyw をダウンロード</a>
+  </div>
+  <ol>
+    <li><a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener">python.org</a> から Python 3(3.9以上を推奨)を入れます。インストーラーで <b>「Add python.exe to PATH」</b> と、<code>.pyw</code> を関連付ける <b>「py launcher」</b> にチェックを入れてください。「tcl/tk」のチェックは外さないでください(画面の表示に使います)。Microsoft Store 版の Python は、おすすめしません(設定やプラグインの置き場所が、別の場所に付けかえられます)。</li>
+    <li><code>m2ts_encoder.pyw</code> をダウンロードして、好きなフォルダ(録画ファイルのあるフォルダでも可)に置きます。</li>
+    <li>同じフォルダに <code>rplsinfo.exe</code>(と、必要なら <code>ffmpeg.exe</code> / <code>ffprobe.exe</code>)を置きます。</li>
+    <li><code>m2ts_encoder.pyw</code> を<b>ダブルクリック</b>します(コマンドプロンプトは開きません)。</li>
+    <li>画面上部の「対象フォルダ」がそのフォルダになり、自動でスキャンが始まります。</li>
+  </ol>
+  <p class="muted">Python の追加ライブラリ(<code>pip install</code>)は必要ありません(<code>tkinterdnd2</code> は任意)。「ログ」フォルダは <code>m2ts_encoder.pyw</code> と同じ場所に、「仕分け」フォルダは対象フォルダ(初めは <code>m2ts_encoder.pyw</code> のあるフォルダ)の下に作られます。</p>
+</details>
+  <h3>必要なもの</h3>
   <div class="table-wrap"><table>
     <tr><th>もの</th><th>用途</th><th>入手先・備考</th></tr>
     <tr><td>Windows 10 / 11</td><td>動作環境</td><td></td></tr>
-    <tr><td>Python 3</td><td>アプリ本体を動かす</td><td>3.9以上を推奨。インストーラーで <b>「Add python.exe to PATH」</b> と、<code>.pyw</code> を関連付ける <b>「py launcher」</b> にチェックを入れてください。</td></tr>
+    <tr><td>Python 3</td><td>アプリ本体を動かす</td><td><b>インストーラーで入れるときは、用意不要です</b>(アプリ専用の Python が一緒に入ります)。インストーラーを使わないときだけ、自分で入れます(3.9以上を推奨)。</td></tr>
     <tr><td>ffmpeg / ffprobe</td><td>エンコード本体。<code>ffprobe</code> は「おまかせ」の自動判定に使う</td><td><a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener">gyan.dev の Windows 用ビルド</a>。<b>「full」版</b>を使います(ARIB字幕に必要な部品は、full版にだけ入っています)。入れかたは、下の「ffmpeg の入れかた」を見てください。</td></tr>
-    <tr><td>rplsinfo.exe</td><td>番組名・チャンネル・放送日の取得</td><td><a href="https://github.com/tsukumijima/rplsinfo/releases/download/v1.5.2/rplsinfo152.zip" target="_blank" rel="noopener">rplsinfo152.zip(v1.5.2)</a> をダウンロードして解凍し、中の <code>rplsinfo.exe</code> を取り出します(配布元: <a href="https://github.com/tsukumijima/rplsinfo/releases" target="_blank" rel="noopener">tsukumijima/rplsinfo の Releases</a>)。同じフォルダに置くか、PATHを通します。</td></tr>
+    <tr><td>rplsinfo.exe</td><td>番組名・チャンネル・放送日の取得</td><td><a href="https://github.com/tsukumijima/rplsinfo/releases/download/v1.5.2/rplsinfo152.zip" target="_blank" rel="noopener">rplsinfo152.zip(v1.5.2)</a> をダウンロードして解凍し、中の <code>rplsinfo.exe</code> を取り出します(配布元: <a href="https://github.com/tsukumijima/rplsinfo/releases" target="_blank" rel="noopener">tsukumijima/rplsinfo の Releases</a>)。アプリと同じフォルダに置くか、PATHを通します(自動では入りません)。</td></tr>
     <tr><td>NVIDIAのGPU <small>(推奨)</small></td><td>高速なエンコード(<code>hevc_nvenc</code>)、CUDAデコード、ノイズ検査</td><td><b>無くても使えます。</b>メニュー「設定」→「エンコーダー」で、Intel(QSV)・AMD(AMF)・CPU(libx265)に切り替えられます。「自動」なら、使えるものを自動で選びます(CPUは遅いです)。</td></tr>
     <tr><td>TsSplitter.exe <small>(用意不要)</small></td><td>録画の途中で、本チャンネル⇔サブチャンネルが切り替わるファイルの分割</td><td>アプリに埋め込んであり、必要になったときに同じフォルダへ自動で取り出します。自分で置いたものがあれば、そちらを使います。</td></tr>
-    <tr><td>tkinterdnd2 <small>(任意)</small></td><td>「縦横比を直す」「動画ファイルの変換・取り出し」へのドラッグ&amp;ドロップ</td><td>使いたい場合だけ、コマンドプロンプトで <code>pip install tkinterdnd2</code> を実行します。入れなくても、ほかの機能はすべて使えます。</td></tr>
+    <tr><td>tkinterdnd2 <small>(任意)</small></td><td>「縦横比を直す」「動画ファイルの変換・取り出し」へのドラッグ&amp;ドロップ</td><td>インストーラーで入れたときは、最初から入っています。インストーラーを使わないときは、使いたい場合だけ、コマンドプロンプトで <code>pip install tkinterdnd2</code> を実行します。入れなくても、ほかの機能はすべて使えます。</td></tr>
   </table></div>
-  <p class="note"><b class="lb">入れるもの・入れないもの</b>上の表のほかに、Pythonの追加ライブラリ(<code>pip install</code>)は必要ありません(<code>tkinterdnd2</code> は任意)。Pythonのインストーラーでは「tcl/tk」のチェックを外さないでください(画面の表示に使います)。</p>
-  <p class="note">rplsinfo.exe も、<code>m2ts_encoder.pyw</code> と同じフォルダに置くのがいちばん簡単です。</p>
+  <p class="note">rplsinfo.exe も、アプリと同じフォルダ(インストーラーで入れたときは、インストール先のフォルダ)に置くのがいちばん簡単です。</p>
   <h3>ffmpeg の入れかた(PATH とは?)</h3>
-<p>ffmpeg は「full」版を使います。<code>m2ts_encoder.pyw</code> と<b>同じフォルダに置く</b>か、<b>PATH を通す</b>と、アプリが見つけます。PATH が分からないときは、同じフォルダに置くのがいちばん簡単です。</p>
+<p>ffmpeg は「full」版を使います。<code>m2ts_encoder.pyw</code> と<b>同じフォルダ(インストーラーで入れたときは、インストール先のフォルダ)に置く</b>か、<b>PATH を通す</b>と、アプリが見つけます。PATH が分からないときは、同じフォルダに置くのがいちばん簡単です。</p>
 <p><b>PATH</b> は、「どのフォルダにいても、名前を打つだけでそのソフトを呼び出せる」ようにする Windows の設定です。</p>
 <div class="note"><b class="lb">かんたんな方法(おすすめ)</b>Windows 10/11 なら、<b>コマンドプロンプト</b>(スタートメニューで「cmd」と検索)に次を貼り付けて Enter。full 版が入り、PATH も自動で設定されます。<p><code>winget install Gyan.FFmpeg</code></p>終わったら、<b>コマンドプロンプトを閉じて開き直し</b>、<code>ffmpeg -version</code> と打って版の情報が出れば完了です。m2ts エンコーダーは一度終了して、起動し直してください。ffprobe も一緒に入ります。</div>
 <div class="note"><b class="lb">アプリから入れる方法</b>m2ts エンコーダーを起動できていれば、メニュー「ツール」→「環境セットアップ...」からも入れられます。足りないものを調べて、「不足しているものを入れる」を押すと、full 版の <code>ffmpeg.exe</code> と <code>ffprobe.exe</code> をダウンロードして、<code>m2ts_encoder.pyw</code> と同じフォルダに置きます(インターネットへの接続が必要です。PATH の設定は要りません)。</div>
 <details class="fold"><summary>手動で入れる方法(上でうまくいかないとき)</summary><ol><li><a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener">gyan.dev の ffmpeg ビルド</a>から「release builds」の <code>ffmpeg-release-full.7z</code> をダウンロードします(<code>.7z</code> は、7-Zip などで展開します)。</li><li>展開したフォルダを <code>C:\ffmpeg</code> のような分かりやすい場所に置きます(<code>C:\ffmpeg\bin</code> の中に <code>ffmpeg.exe</code> と <code>ffprobe.exe</code> があれば正解)。</li><li><b>PATH を通さない場合</b>は、<code>bin</code> の中の <code>ffmpeg.exe</code> と <code>ffprobe.exe</code> を、<code>m2ts_encoder.pyw</code> と同じフォルダへコピーするだけで終わりです(以降の手順は不要)。</li><li>スタートメニューで「環境変数」と検索 →「システム環境変数の編集」→「環境変数」ボタン。</li><li>上の欄(ユーザー環境変数)の <code>Path</code> を選んで「編集」→「新規」で <code>C:\ffmpeg\bin</code> を追加し、OK を押して閉じます。</li><li>コマンドプロンプトを開き直して、<code>ffmpeg -version</code> と <code>ffprobe -version</code> で確認します。</li></ol><p class="muted">困ったときは「Windows PATH 通す」で検索すると、画像つきの解説がたくさん見つかります。</p></details>
-  <h3>起動のしかた</h3>
-  <ol class="steps">
-    <li><code>m2ts_encoder.pyw</code> をダウンロードして、好きなフォルダ(録画ファイルのあるフォルダでも可)に置く</li>
-    <li>同じフォルダに <code>rplsinfo.exe</code>(と、必要なら <code>ffmpeg.exe</code> / <code>ffprobe.exe</code>)を置く</li>
-    <li><code>m2ts_encoder.pyw</code> を<b>ダブルクリック</b>(コマンドプロンプトは開きません)</li>
-    <li>画面上部の「対象フォルダ」がそのフォルダになり、自動でスキャンが始まります</li>
-  </ol>
-  <p class="note">「ログ」フォルダは <code>m2ts_encoder.pyw</code> と同じ場所に、「仕分け」フォルダは対象フォルダ(初めは <code>m2ts_encoder.pyw</code> のあるフォルダ)の下に作られます。</p>
   <div class="note">
     <b class="lb">一覧に何も出ないときは「サブフォルダも検索する」にチェック!</b>
     ブルーレイレコーダー等の録画は、<code>〇〇/STREAM/00001.m2ts</code> のように<b>フォルダの奥</b>に入っていることが多く、チェックが無いと、このフォルダ<b>直下</b>しか探しません。
@@ -402,6 +429,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
     <div class="card"><h4>縦横比を直す</h4><p>変換済みmkv/mp4の4:3 / 16:9表示を、再エンコードなしで書き換えます。一覧から選ぶか、ドラッグ&amp;ドロップ(要 <code>pip install tkinterdnd2</code>)で追加します。</p></div>
     <div class="card"><h4>ファイル名の記号を全角に修正</h4><p>過去の版で半角記号(<code>;</code> <code>@</code> <code>$</code> など)になったファイル名を、本来の全角へ戻します。</p></div>
     <div class="card"><h4>プラグイン(拡張機能)</h4><p>手元で機能を足すためのしくみです。メニュー「ツール」→「プラグインフォルダを開く」で開くフォルダに <code>.py</code> を置くと、次に起動したときに読み込まれます。置かなければ、何も変わりません。くわしくは<a href="plugins.html">プラグインのページ</a>へ。</p></div>
+    <div class="card"><h4>スマホから操作する(m2ts リモコン)</h4><p>外出先のスマホ(Android)から、PC の一覧を見て、エンコードを始める・止める、進み具合とログを見る、ができます。プラグイン「スマホから操作する」と、Android アプリ「m2ts リモコン」を使います。始めかたは、<a href="plugins.html#remote">プラグインのページ</a>にあります。</p></div>
   </div>
   <h3>「設定」メニュー</h3>
   <div class="cards">
@@ -437,6 +465,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
   </ol>
   <ul>
     <li>エンコード中は更新できません。</li>
+    <li>インストーラーで入れたときも、更新はこの方法です。インストーラーを入れなおすのは、アプリ専用の Python を新しくしたいときだけで十分です。</li>
     <li>起動時の自動確認は、同じメニューの「起動時に更新を確認する」で切り替えられます。新しい版があれば、スキャンの前に案内が出ます。</li>
     <li>ダウンロードしたファイルは、版番号と構文を確認してから置き換えるので、通信が途中で切れても今の版は壊れません。</li>
   </ul>
@@ -453,10 +482,11 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
   <div class="table-wrap"><table>
     <tr><th>症状</th><th>対処</th></tr>
     <tr><td>本チャンネル⇔サブチャンネルが切り替わる録画で、エンコードに失敗する</td><td>メニュー「設定」の「切替のある録画は、TsSplitterで分割してから変換」がONか確認する(ONなら、自動で分割してからエンコードします)。ログの「[分割]」の行に経過が出ます</td></tr>
-    <tr><td>「rplsinfo.exe が見つかりません」</td><td><code>rplsinfo.exe</code> を <code>m2ts_encoder.pyw</code> と同じフォルダに置く</td></tr>
+    <tr><td>「rplsinfo.exe が見つかりません」</td><td><code>rplsinfo.exe</code> を <code>m2ts_encoder.pyw</code> と同じフォルダ(インストーラーで入れたときは、インストール先のフォルダ)に置く</td></tr>
     <tr><td>一覧に何も出ない</td><td>画面上部の<b>「サブフォルダも検索する」にチェック</b>(録画は <code>〇〇/STREAM/</code> の奥にあることが多い)。<code>.m2ts</code> にもチェックが入っているか確認</td></tr>
     <tr><td>「おまかせ」の判定が出ない</td><td><code>ffprobe.exe</code> を同じフォルダに置くか、PATHを通す</td></tr>
-    <tr><td><code>.pyw</code> をダブルクリックしても開かない</td><td>Pythonを入れ直し、<code>py launcher</code> と <code>.pyw</code> の関連付けにチェックを入れる</td></tr>
+    <tr><td>インストーラーを実行すると、「Windows によって PC が保護されました」と出る</td><td>「詳細情報」→「実行」を押します。個人で配っているソフトのため、出ることがあります</td></tr>
+    <tr><td><code>.pyw</code> をダブルクリックしても開かない(インストーラーを使わない入れ方)</td><td>Pythonを入れ直し、<code>py launcher</code> と <code>.pyw</code> の関連付けにチェックを入れる。または、インストーラーで入れなおす(Python の用意が要りません)</td></tr>
     <tr><td>エンコードの途中で止まって見える</td><td>字幕が非常にまばらな録画では、最後の「合体」で元のm2tsを読み進めるため、数分かかることがあります。ディスクの読み込みが動いていれば待ってください。</td></tr>
     <tr><td>診断が「要確認」</td><td>診断の詳細で時刻を確認し、プレーヤー(VLCなど)で元のm2tsと出力の両方を見比べる</td></tr>
     <tr><td>ARIB字幕が入らない・字幕のエラーが出る</td><td>ffmpegが「full」版か確認します(essentials版には、字幕の部品が入っていません)。入れかたは、上の「ffmpeg の入れかた」を見てください。メニュー「ツール」→「環境セットアップ...」で、いま使われている ffmpeg が full 版かどうかを確かめられます。</td></tr>
@@ -475,13 +505,15 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
     <tr><td><code>version.json</code></td><td>最新の版番号と、更新の案内に出す内容(アプリの更新確認が読みます)</td></tr>
     <tr><td><code>README.md</code> / <code>CHANGELOG.md</code></td><td>説明と、更新履歴</td></tr>
     <tr><td><code>docs/index.html</code></td><td>このページ</td></tr>
+    <tr><td><code>installer/</code></td><td>インストーラーを作るためのファイル。できたインストーラー(<code>m2ts-encoder-setup.exe</code>)は、<a href="https://github.com/tatata17/m2ts-encoder/releases/tag/setup">Releases の「setup」</a>にあります</td></tr>
+    <tr><td><code>android/</code></td><td>Android アプリ「m2ts リモコン」。アプリ(APK)は、<a href="https://github.com/tatata17/m2ts-encoder/releases">Releases</a> の「m2ts リモコン」にあります</td></tr>
     <tr><td><code>docs/plugins.html</code> / <code>PLUGINS.md</code></td><td><a href="plugins.html">プラグインのページ</a>と、その要点</td></tr>
   </table></div>
   <h3>アプリが作るファイル</h3>
   <p>アプリが作るファイルの場所です。どれも、消しても録画やエンコード済みファイルには影響しません(設定を消すと、設定が初期状態に戻ります)。</p>
   <div class="table-wrap"><table>
     <tr><th>場所</th><th>中身</th></tr>
-    <tr><td><code>m2ts_encoder.pyw</code> と同じフォルダ</td><td><code>ログ/</code>(エンコードのログ。既定は <code>まとめ_実行ログ.txt</code> の1つ)。<code>ffmpeg.exe</code> や <code>rplsinfo.exe</code> を置く場所でもあります。</td></tr>
+    <tr><td><code>m2ts_encoder.pyw</code> と同じフォルダ<br><small>(インストーラーで入れたときは、<code>%LOCALAPPDATA%\Programs\m2ts-encoder</code>)</small></td><td><code>ログ/</code>(エンコードのログ。既定は <code>まとめ_実行ログ.txt</code> の1つ)。<code>ffmpeg.exe</code> や <code>rplsinfo.exe</code> を置く場所でもあります。</td></tr>
     <tr><td>対象フォルダの下</td><td><code>仕分け/</code>(チャンネル別・作品ごとの仕分け先)。対象フォルダは、初めは <code>m2ts_encoder.pyw</code> のあるフォルダです。</td></tr>
     <tr><td>録画ファイルの隣</td><td>番組情報とノイズ検査の結果を書いたCSV(<code>番組名.m2ts.csv</code> など)。エンコードしたmkv/mp4も、元のm2tsの隣にできます。</td></tr>
     <tr><td><code>%LOCALAPPDATA%\m2ts_encoder\</code></td><td>設定(JSON。登録したバッチ、再生ソフトのパスなど)、<code>backup\</code>(旧版のバックアップ)、<code>plugins\</code>(<a href="plugins.html">プラグイン</a>を置くフォルダ)、作品ごとの仕分けを元に戻すための記録。</td></tr>
@@ -495,6 +527,8 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
   <p>新しい順です。同じ日の更新はまとめています。過去の日付は、クリックで開きます。</p>
   <div class="day"><span class="d">2026-12-08</span><span class="vr">v2026.12.08.1</span><span class="new">最新</span>
   <ul>
+    <li>インストーラー(<code>m2ts-encoder-setup.exe</code>)で入れられるようになりました。Python を別に用意しなくても動き、スタートメニューから起動できます。入れ方は「必要なものと起動」にあります。これまでどおり、<code>m2ts_encoder.pyw</code> だけを置いて使うこともできます</li>
+    <li>スマホ(Android)から PC のエンコードを操作できる、プラグイン「スマホから操作する」とアプリ「m2ts リモコン」を用意しました。始めかたは、プラグインのページにあります</li>
     <li>「おまかせ」で、字幕がところどころ長く途切れる録画(字幕のデータが20秒より長く来ない場面がある録画)を変換すると、終わりぎわに時刻が止まって見えたり、メモリ不足で失敗したりすることがあるのを直しました。字幕が途切れている間、映像の書き出しが遅れて、メモリにたまっていました。このような録画は、字幕をエンコードのあとで元のファイルから合体します(これまでは、5分を超えて途切れるときだけでした)</li>
   </ul>
   </div>
