@@ -16,8 +16,14 @@ New-Item -ItemType Directory -Force (Join-Path $build "out") | Out-Null
 $source = & python -c "import sys; print(sys.base_prefix)"
 $target = Join-Path $build "python"
 Write-Host "Python: $source -> $target"
+$pythonVersion = & python -c "import sys; print('%d.%d.%d' % sys.version_info[:3])"
+Write-Host "同梱する Python の版: $pythonVersion"
+# 除くもの: 名前だけのもの(__pycache__ など)は、どの深さにあっても除く。場所つきのものは、いちばん上のフォルダだけを除く
+#   (たとえば Lib\venv\scripts は、仮想環境(venv)を作るのに要るので、いちばん上の Scripts だけを除く)。
+#   ensurepip は除かない(プラグインが「python -m venv」で仮想環境を作るときに、pip を入れるのに使う)。
+$top = @("Doc", "include", "libs", "Scripts", "Tools", "share") | ForEach-Object { Join-Path $source $_ }
 robocopy $source $target /E /NFL /NDL /NJH /NJS /NP `
-    /XD "__pycache__" "test" "tests" "idlelib" "turtledemo" "ensurepip" "Doc" "include" "libs" "Scripts" "Tools" "share" "demos" `
+    /XD "__pycache__" "test" "tests" "idlelib" "turtledemo" "demos" @top `
     /XF "*.pdb" "*.pyc" "*.chm" "NEWS.txt" | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Python を写せませんでした(robocopy $LASTEXITCODE)" }
 $global:LASTEXITCODE = 0
@@ -61,4 +67,8 @@ try {
 }
 $setup = Join-Path $build "out\m2ts-encoder-setup.exe"
 $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
+$hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
 Write-Host "できました: $setup ($size MB)"
+Write-Host "SHA-256: $hash"
+# Releases の説明に載せるための覚え書き(アプリの版・同梱の Python の版・照合用の値)
+Set-Content -Encoding utf8 -Path (Join-Path $build "out\build-info.txt") -Value @("app=$env:APP_VERSION", "python=$pythonVersion", "sha256=$hash", "size_mb=$size")

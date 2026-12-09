@@ -47,6 +47,14 @@ Check ($link.Arguments -like "*m2ts_encoder.pyw*") "ショートカットが、�
 Check ($LASTEXITCODE -eq 0) "同梱の Python で、tkinter の窓を作れる"
 & $python -m pip --version
 Check ($LASTEXITCODE -eq 0) "同梱の Python で、pip が動く"
+# プラグインが、仮想環境(venv)を作って部品を入れることがある。同梱の Python で、pip つきの venv を作れること
+$venv = Join-Path $env:RUNNER_TEMP "venv-check"
+if (Test-Path $venv) { Remove-Item -Recurse -Force $venv }
+& $python -m venv $venv
+Check ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $venv "Scripts\python.exe"))) "同梱の Python で、仮想環境(venv)を作れる"
+& (Join-Path $venv "Scripts\python.exe") -m pip --version
+Check ($LASTEXITCODE -eq 0) "作った仮想環境で、pip が動く"
+Remove-Item -Recurse -Force $venv
 & $python (Join-Path $root "tests\run_tests.py")
 Check ($LASTEXITCODE -eq 0) "同梱の Python で、アプリの自動テストが通る"
 
@@ -97,6 +105,7 @@ Check ((Resolve-Path $link.TargetPath).Path -eq (Resolve-Path $pythonw).Path) "�
 # アンインストール(「ログ」フォルダは残す)
 New-Item -ItemType Directory -Force (Join-Path $dir "ログ") | Out-Null
 Set-Content -Path (Join-Path $dir "ログ\test.txt") -Value "log"
+foreach ($tool in @("ffmpeg.exe", "ffprobe.exe", "rplsinfo.exe")) { Set-Content -Path (Join-Path $dir $tool) -Value "user file" }
 $uninstaller = Join-Path $dir "unins000.exe"
 Check (Test-Path $uninstaller) "アンインストーラーがある"
 Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
@@ -106,4 +115,7 @@ Check (-not (Test-Path $app)) "アンインストールで、アプリ本体が�
 Check (-not (Test-Path -LiteralPath $startMenu)) "アンインストールで、スタートメニューのショートカットが消えた"
 Check (-not (Test-Path -LiteralPath $desktop)) "アンインストールで、デスクトップのショートカットが消えた"
 Check (Test-Path (Join-Path $dir "ログ\test.txt")) "アンインストールしても、「ログ」フォルダは残る"
+foreach ($tool in @("ffmpeg.exe", "ffprobe.exe", "rplsinfo.exe")) {
+    Check (Test-Path (Join-Path $dir $tool)) "黙ってアンインストールしたときは、$tool を残す(利用者が置いたものかもしれないため)"
+}
 Write-Host "すべて確かめました"

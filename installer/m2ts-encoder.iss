@@ -12,6 +12,10 @@
 AppId={{6F0B6C2E-3B1D-4D0C-9A35-7C2A4E0D5B11}
 AppName={#AppName}
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoProductName={#AppName}
+VersionInfoDescription={#AppName} のインストーラー
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=tatata17
 AppPublisherURL=https://tatata17.github.io/m2ts-encoder/
@@ -54,8 +58,6 @@ Name: "{userprograms}\{#AppName}"; Filename: "{code:PythonwPath}"; Parameters: "
 Name: "{userdesktop}\{#AppName}"; Filename: "{code:PythonwPath}"; Parameters: """{app}\m2ts_encoder.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\m2ts_encoder.ico"; Tasks: desktopicon
 
 [Run]
-; この PC の Python を使うときは、ドラッグ&ドロップのための部品(tkinterdnd2)を、その Python に足す(足せなくても、アプリは動きます)
-Filename: "{code:PythonExePath}"; Parameters: "-m pip install --disable-pip-version-check --no-warn-script-location tkinterdnd2"; StatusMsg: "ドラッグ&ドロップの部品を入れています..."; Flags: runhidden; Check: UseExistingPython
 Filename: "{code:PythonwPath}"; Parameters: """{app}\m2ts_encoder.pyw"""; WorkingDir: "{app}"; Description: "{#AppName} を起動する"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
@@ -65,8 +67,7 @@ Type: filesandordirs; Name: "{app}\__pycache__"
 Type: files; Name: "{app}\m2ts_encoder.pyw"
 Type: files; Name: "{app}\m2ts_encoder.pyw.bak"
 Type: files; Name: "{app}\TsSplitter.exe"
-Type: files; Name: "{app}\ffmpeg.exe"
-Type: files; Name: "{app}\ffprobe.exe"
+; ffmpeg.exe / ffprobe.exe / rplsinfo.exe は、利用者が自分で置いたものかもしれないので、ここでは消さない(消すかどうかは、アンインストールのときに聞く。[Code] の CurUninstallStepChanged)
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -244,7 +245,8 @@ begin
   PythonPage := CreateInputOptionPage(wpSelectDir,
     'アプリを動かす Python', 'この PC に、使える Python が見つかりました。',
     'どの Python で、アプリを動かしますか?' + #13#10 +
-    '迷ったら、いちばん上のままにしてください(この PC の Python を消したり入れかえたりしても、アプリが動かなくならないため)。',
+    '迷ったら、いちばん上のままにしてください(この PC の Python を消したり入れかえたりしても、アプリが動かなくならないため)。' + #13#10 +
+    'この PC の Python を選ぶと、ドラッグ&ドロップの部品(tkinterdnd2)を、その Python に pip で足します。',
     True, False);
   PythonPage.Add('アプリ専用の Python を入れる(おすすめ。約 120 MB 使います)');
   for I := 0 to GetArrayLength(FoundDirs) - 1 do
@@ -294,6 +296,54 @@ end;
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
   SetPreviousData(PreviousDataKey, 'ExistingPython', ChosenDir);
+end;
+
+// この PC の Python を使うときは、ドラッグ&ドロップのための部品(tkinterdnd2)を、その Python に足す。
+// 足せなくてもアプリは動くが、ドラッグ&ドロップだけ効かなくなるので、足せなかったときは知らせる。
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+  Ok: Boolean;
+begin
+  if (CurStep <> ssPostInstall) or (not UseExistingPython) then
+    Exit;
+  WizardForm.StatusLabel.Caption := 'ドラッグ&ドロップの部品を入れています...';
+  Exec(PythonExePath(''), '-m pip install --disable-pip-version-check --no-warn-script-location tkinterdnd2',
+       '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Log('tkinterdnd2: pip の結果 ' + IntToStr(Code));
+  Ok := Exec(PythonExePath(''), '-c "import tkinterdnd2"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  Log('tkinterdnd2: 読みこみの結果 ' + IntToStr(Code));
+  if not Ok then
+    SuppressibleMsgBox('ドラッグ&ドロップの部品(tkinterdnd2)を、この PC の Python に入れられませんでした。' + #13#10 + #13#10 +
+      'アプリは使えますが、ファイルのドラッグ&ドロップだけ、効きません。' + #13#10 +
+      'インターネットにつないで、コマンドプロンプトで次を実行すると、入れられます。' + #13#10 + #13#10 +
+      '"' + PythonExePath('') + '" -m pip install tkinterdnd2', mbInformation, MB_OK, IDOK);
+end;
+
+// アンインストールのとき、インストール先に ffmpeg.exe / ffprobe.exe / rplsinfo.exe があれば、消すかどうかを聞く。
+// (アプリの「環境セットアップ」が置いたものと、利用者が自分で置いたものの見分けが付かないため。聞けないとき・黙って動かすときは、残す)
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Names: array[0..2] of String;
+  Found: String;
+  I: Integer;
+begin
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  Names[0] := 'ffmpeg.exe';
+  Names[1] := 'ffprobe.exe';
+  Names[2] := 'rplsinfo.exe';
+  Found := '';
+  for I := 0 to 2 do
+    if FileExists(ExpandConstant('{app}\') + Names[I]) then
+      Found := Found + '  ' + Names[I] + #13#10;
+  if (Found = '') or UninstallSilent then
+    Exit;
+  if SuppressibleMsgBox('インストール先に、次のファイルがあります。これも削除しますか?' + #13#10 + #13#10 + Found + #13#10 +
+      '「いいえ」を選ぶと、このファイルは残します(設定と「ログ」フォルダは、どちらを選んでも残ります)。',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+    for I := 0 to 2 do
+      DeleteFile(ExpandConstant('{app}\') + Names[I]);
 end;
 
 function ShouldInstallApp: Boolean;
