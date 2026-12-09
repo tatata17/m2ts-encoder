@@ -15,7 +15,21 @@ TV録画(`.m2ts` / `.rpls`)を **一覧表示 → 設定を割り当て → ま�
 - メニューからワンクリックで最新版へアップデート
 - プラグインで機能を足せます。外出先のスマホ(Android アプリ「m2ts リモコン」)から、エンコードを始める・進み具合を見る、もできます([プラグインのページ](https://tatata17.github.io/m2ts-encoder/plugins.html))
 
-## 入れ方
+## 必要なもの
+
+| もの | 説明 |
+|---|---|
+| Windows 10/11 | |
+| Python 3 | **インストーラーで入れるときは、用意不要です**(アプリ専用の Python が一緒に入ります)。インストーラーを使わないときだけ、自分で入れます |
+| ffmpeg / ffprobe | **「full」版**を使います(ARIB字幕に必要な部品は、full版にだけ入っています)。アプリと同じフォルダ(インストーラーで入れたときは、インストール先のフォルダ)に置くか、PATHを通します |
+| rplsinfo.exe | 番組名・チャンネル・放送日の取得に使います。[rplsinfo152.zip(v1.5.2)](https://github.com/tsukumijima/rplsinfo/releases/download/v1.5.2/rplsinfo152.zip) を解凍して、中の `rplsinfo.exe` を同じフォルダに置くか、PATHを通します(配布元: [tsukumijima/rplsinfo](https://github.com/tsukumijima/rplsinfo/releases)) |
+| NVIDIAのGPU(推奨) | 既定のエンコード設定は `hevc_nvenc` です。無くても、Intel(QSV)・AMD(AMF)・CPU(libx265)でエンコードできます |
+
+TsSplitter.exe は用意不要です(アプリに埋め込んであります)。
+
+**ffmpeg の入れかた:** Windows 10/11 なら、コマンドプロンプトで `winget install Gyan.FFmpeg` を実行すると、full版が入り、PATHも自動で設定されます。入れたあとは `ffmpeg -version` で確認して、m2ts-encoder を起動し直してください。アプリを起動できていれば、メニュー「ツール」→「環境セットアップ...」からも入れられます(full版の `ffmpeg.exe` と `ffprobe.exe` を、同じフォルダに置きます)。手動で入れる方法や、PATHが分からないときの手順は、[使い方のページ](https://tatata17.github.io/m2ts-encoder/)の「ffmpeg の入れかた」を見てください(同じフォルダに置くだけでも動きます)。
+
+## 起動のしかた
 
 ### インストーラーで入れる(おすすめ)
 
@@ -23,7 +37,7 @@ TV録画(`.m2ts` / `.rpls`)を **一覧表示 → 設定を割り当て → ま�
 
 1. `m2ts-encoder-setup.exe` を実行して、画面に沿って進めます(管理者の権限は要りません。Python を別に入れる必要もありません)。「Windows によって PC が保護されました」と出たときは、「詳細情報」→「実行」を押します
 2. スタートメニューの「m2ts エンコーダー」から起動します
-3. メニュー「ツール」→「環境セットアップ...」→「不足しているものを入れる」で、ffmpeg / ffprobe(full 版)を入れます。`rplsinfo.exe` は、下の表のリンクから入手して、インストール先のフォルダ(変えていなければ `%LOCALAPPDATA%\Programs\m2ts-encoder`)に置きます
+3. メニュー「ツール」→「環境セットアップ...」→「不足しているものを入れる」で、ffmpeg / ffprobe(full 版)を入れます。`rplsinfo.exe` は、上の表のリンクから入手して、インストール先のフォルダ(変えていなければ `%LOCALAPPDATA%\Programs\m2ts-encoder`)に置きます
 4. 画面上部の「フォルダを変更...」で、録画のあるフォルダを選びます
 
 入れたあとの更新は、アプリの中の「ヘルプ」→「アップデートを確認...」でできます。アンインストールは、Windows の「設定」→「アプリ」からできます(設定と「ログ」フォルダは残ります。インストール先に置いた `ffmpeg.exe` / `ffprobe.exe` / `rplsinfo.exe` は、削除するかどうかを聞きます)。インストーラーの版と SHA-256 は、[Releases の「setup」](https://github.com/tatata17/m2ts-encoder/releases/tag/setup)に載せています。
@@ -40,20 +54,6 @@ Python を自分で入れて、`m2ts_encoder.pyw` を好きなフォルダに置
 5. 画面上部の「対象フォルダ」が、そのフォルダになり、自動でスキャンが始まります
 
 </details>
-
-### 必要なもの
-
-| もの | 説明 |
-|---|---|
-| Windows 10/11 | |
-| Python 3 | **インストーラーで入れるときは、用意不要です**(アプリ専用の Python が一緒に入ります)。インストーラーを使わないときだけ、自分で入れます |
-| ffmpeg / ffprobe | **「full」版**を使います(ARIB字幕に必要な部品は、full版にだけ入っています)。アプリと同じフォルダ(インストーラーで入れたときは、インストール先のフォルダ)に置くか、PATHを通します |
-| rplsinfo.exe | 番組名・チャンネル・放送日の取得に使います。[rplsinfo152.zip(v1.5.2)](https://github.com/tsukumijima/rplsinfo/releases/download/v1.5.2/rplsinfo152.zip) を解凍して、中の `rplsinfo.exe` を同じフォルダに置くか、PATHを通します(配布元: [tsukumijima/rplsinfo](https://github.com/tsukumijima/rplsinfo/releases)) |
-| NVIDIAのGPU(推奨) | 既定のエンコード設定は `hevc_nvenc` です。無くても、Intel(QSV)・AMD(AMF)・CPU(libx265)でエンコードできます |
-
-TsSplitter.exe は用意不要です(アプリに埋め込んであります)。
-
-**ffmpeg の入れかた:** Windows 10/11 なら、コマンドプロンプトで `winget install Gyan.FFmpeg` を実行すると、full版が入り、PATHも自動で設定されます。入れたあとは `ffmpeg -version` で確認して、m2ts-encoder を起動し直してください。アプリを起動できていれば、メニュー「ツール」→「環境セットアップ...」からも入れられます(full版の `ffmpeg.exe` と `ffprobe.exe` を、同じフォルダに置きます)。手動で入れる方法や、PATHが分からないときの手順は、[使い方のページ](https://tatata17.github.io/m2ts-encoder/)の「ffmpeg の入れかた」を見てください(同じフォルダに置くだけでも動きます)。
 
 > 一覧に何も出ないときは、**「サブフォルダも検索する」にチェック**してください。ブルーレイレコーダー等の録画は、`〇〇/STREAM/00001.m2ts` のようにフォルダの奥に入っていることが多いためです。
 
