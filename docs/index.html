@@ -255,7 +255,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
     <a class="btn" href="https://github.com/tatata17/m2ts-encoder/releases/download/setup/m2ts-encoder-setup.exe">⬇ インストーラーをダウンロード(Windows)</a>
   </div>
   <ol class="steps">
-    <li><code>m2ts-encoder-setup.exe</code> をダウンロードして、実行します。管理者の権限は要りません。「Windows によって PC が保護されました」と出たときは、「詳細情報」→「実行」を押します(個人で配っているソフトのため、出ることがあります)。</li>
+    <li><code>m2ts-encoder-setup.exe</code> をダウンロードして、実行します。管理者の権限は要りません。「Windows によって PC が保護されました」と出たときは、「詳細情報」→「実行」を押します(個人で配っているソフトのため、出ることがあります)。ダウンロードしたファイルが同じものかを確かめたいときは、<a href="https://github.com/tatata17/m2ts-encoder/releases/tag/setup">Releases の「setup」</a>に、アプリの版と SHA-256 を載せています。</li>
     <li>画面に沿って進めます。PC に Python 3.13 以降が入っているときだけ、「アプリを動かす Python」を選ぶページが出ます。迷ったら、いちばん上(アプリ専用の Python を入れる)のままにしてください。</li>
     <li>スタートメニュー(作った場合は、デスクトップのアイコン)の「<b>m2ts エンコーダー</b>」から起動します。</li>
     <li>メニュー「ツール」→「環境セットアップ...」を開いて、「不足しているものを入れる」を押します。<code>ffmpeg.exe</code> と <code>ffprobe.exe</code>(full 版)が入ります。<code>rplsinfo.exe</code> は自動では入らないので、下の表のリンクから入手して、インストール先のフォルダに置きます。</li>
@@ -266,7 +266,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
       <li><b>入る場所:</b> <code>%LOCALAPPDATA%\Programs\m2ts-encoder</code>(変えていない場合。エクスプローラーのアドレス欄に貼りつけると開けます)。このページで「<code>m2ts_encoder.pyw</code> と同じフォルダ」と書いてある場所は、ここのことです。<code>rplsinfo.exe</code> や「ログ」フォルダも、ここに置かれます。</li>
       <li><b>更新:</b> これまでどおり、アプリの中の「ヘルプ」→「アップデートを確認...」でできます。インストーラーを入れなおす必要はありません。</li>
       <li><b>入れなおし:</b> インストーラーをもう一度実行すると、上書きで入ります(設定・ログ・プラグインは残ります。入っているアプリのほうが新しいときは、アプリ本体は上書きしません)。</li>
-      <li><b>アンインストール:</b> Windows の「設定」→「アプリ」→「インストールされているアプリ」から「m2ts エンコーダー」を選びます。設定(<code>%LOCALAPPDATA%\m2ts_encoder</code>)と「ログ」フォルダは、残ります。</li>
+      <li><b>アンインストール:</b> Windows の「設定」→「アプリ」→「インストールされているアプリ」から「m2ts エンコーダー」を選びます。設定(<code>%LOCALAPPDATA%\m2ts_encoder</code>)と「ログ」フォルダは、残ります。インストール先に <code>ffmpeg.exe</code> / <code>ffprobe.exe</code> / <code>rplsinfo.exe</code> があるときは、削除するかどうかを聞きます(「いいえ」なら残します)。</li>
     </ul>
   </div>
 <details class="fold" id="manual"><summary>インストーラーを使わない入れ方(<code>m2ts_encoder.pyw</code> だけを置く)</summary>

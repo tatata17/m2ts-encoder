@@ -10,7 +10,7 @@
 - `docs/index.html` … 使い方のページ(GitHub Pages で公開)。
 - `docs/plugins.html` … プラグインの説明のページ。デザイン(`<style>`)と共通スクリプトは、使い方のページと同じ内容にそろえる。プラグインのしくみを変えたら、このページと `PLUGINS.md` も直す。
 - `docs/sitemap.xml` … 検索エンジン向けのサイトマップ。
-- `installer/` … Windows のインストーラー(Inno Setup)。`.github/workflows/installer.yml` が、ビルドして、入れて確かめ(`installer/smoke_test.ps1`)、main に入ったら Releases の「setup」に `m2ts-encoder-setup.exe` を置く(いつも同じ場所。中身を入れかえる)。同梱する Python の版は、このワークフローの `python-version` で決まる。
+- `installer/` … Windows のインストーラー(Inno Setup)。`.github/workflows/installer.yml` が、ビルドして、入れて確かめ(`installer/smoke_test.ps1`)、main に入ったら Releases の「setup」に `m2ts-encoder-setup.exe` を置く(いつも同じ場所。中身を入れかえる)。同梱する Python の版は、このワークフローの `python-version` で決まる(細かい版は、ビルドのログと Releases の説明に出る)。Releases の説明には、アプリの版と SHA-256 も載る。
 - `android/` … Android アプリ「m2ts リモコン」。`.github/workflows/android.yml` がビルドする。`versionName` を上げて main に入れると、Releases に `remote-v版番号` として APK を置く(`android/README.md` を参照)。PC 側のプラグイン(`remote_control_plugin.py`)は、プラグインのリポジトリにある。
 
 ## 公開の手順

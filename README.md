@@ -26,7 +26,7 @@ TV録画(`.m2ts` / `.rpls`)を **一覧表示 → 設定を割り当て → ま�
 3. メニュー「ツール」→「環境セットアップ...」→「不足しているものを入れる」で、ffmpeg / ffprobe(full 版)を入れます。`rplsinfo.exe` は、下の表のリンクから入手して、インストール先のフォルダ(変えていなければ `%LOCALAPPDATA%\Programs\m2ts-encoder`)に置きます
 4. 画面上部の「フォルダを変更...」で、録画のあるフォルダを選びます
 
-入れたあとの更新は、アプリの中の「ヘルプ」→「アップデートを確認...」でできます。アンインストールは、Windows の「設定」→「アプリ」からできます(設定と「ログ」フォルダは残ります)。
+入れたあとの更新は、アプリの中の「ヘルプ」→「アップデートを確認...」でできます。アンインストールは、Windows の「設定」→「アプリ」からできます(設定と「ログ」フォルダは残ります。インストール先に置いた `ffmpeg.exe` / `ffprobe.exe` / `rplsinfo.exe` は、削除するかどうかを聞きます)。インストーラーの版と SHA-256 は、[Releases の「setup」](https://github.com/tatata17/m2ts-encoder/releases/tag/setup)に載せています。
 
 <details>
 <summary>インストーラーを使わない入れ方(<code>m2ts_encoder.pyw</code> だけを置く)</summary>
