@@ -63,6 +63,52 @@ class PluginReload(Case):
         self.assertEqual(self.lines("stopped "), ["stopped a1"])
         self.assertNotIn("a_plugin.py", self.app.plugin_host._modules)
 
+    # ---- プラグインの画面の右クリック →「このプラグインを削除...」
+    def test_delete_removes_the_file_and_unloads_the_plugin(self):
+        self.write("a_plugin.py", "a1", WITH_UNREGISTER)
+        self.write("b_plugin.py", "b1")
+        self.app._load_plugins()
+        ok, message = self.app._delete_plugin_file("a_plugin.py")
+        self.assertTrue(ok, message)
+        self.assertIn("a_plugin.py を削除しました", message)
+        self.assertFalse(os.path.exists(os.path.join(self.folder, "a_plugin.py")))
+        self.assertTrue(os.path.exists(os.path.join(self.folder, "b_plugin.py")))          # ほかのプラグインには、さわらない
+        self.assertEqual(self.lines("stopped "), ["stopped a1"])                             # 動かしていたものを止める
+        self.assertEqual(sorted(self.app.plugin_host._modules), ["b_plugin.py"])
+        self.assertTrue(any("a_plugin.py: 削除しました" in line for line in self.logs))
+
+    def test_delete_refuses_a_busy_plugin(self):
+        """処理中の画面があるプラグインは、ファイルも消さない"""
+        self.write("a_plugin.py", "a1")
+        self.app._load_plugins()
+        worker = type("Worker", (), {"is_alive": lambda self: True})()
+        self.app.plugin_host._owner_windows = lambda owner: [type("Window", (), {"_worker": worker})()]
+        ok, message = self.app._delete_plugin_file("a_plugin.py")
+        self.assertFalse(ok)
+        self.assertIn("処理中", message)
+        self.assertTrue(os.path.exists(os.path.join(self.folder, "a_plugin.py")))
+        self.assertIn("a_plugin.py", self.app.plugin_host._modules)
+
+    def test_delete_only_touches_files_inside_the_plugin_folder(self):
+        outside = os.path.join(self.dir, "keep.py")
+        with open(outside, "w", encoding="utf-8") as f:
+            f.write("x = 1\n")
+        self.app._load_plugins()
+        for name in ("", "..\\keep.py", "../keep.py", outside, "missing_plugin.py"):
+            ok, _message = self.app._delete_plugin_file(name)
+            self.assertFalse(ok, name)
+        self.assertTrue(os.path.exists(outside))
+
+    def test_owner_and_labels_of_a_menu_item(self):
+        """右クリックした行(表示名)から、プラグインのファイル名と、同じファイルが足したほかの項目が分かる"""
+        self.app.tool_menu = None
+        host = self.app.plugin_host
+        host._owner = "a_plugin.py"
+        host._menu_items += [("a_plugin.py", "うさぎの旅..."), ("a_plugin.py", "ねこ日和..."), ("b_plugin.py", "チャンネルX...")]
+        self.assertEqual(host.owner_of("ねこ日和..."), "a_plugin.py")
+        self.assertEqual(host.owner_of("無い項目"), "")
+        self.assertEqual(host.labels_of("a_plugin.py"), ["うさぎの旅...", "ねこ日和..."])
+
     def test_busy_plugin_is_left_alone(self):
         """処理中の画面があるプラグインは、外さない(前の版のまま、動かしつづける)"""
         self.write("a_plugin.py", "a1", WITH_UNREGISTER)

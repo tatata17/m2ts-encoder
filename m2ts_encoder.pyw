@@ -3808,7 +3808,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.08.1"
+APP_VERSION = "2026.12.09.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -8307,6 +8307,28 @@ def open_folder_in_explorer(folder: str) -> None:
     os.startfile(real if os.path.isdir(real) else folder)  # type: ignore[attr-defined]
 
 
+def send_to_recycle_bin(path: str) -> bool:
+    """ファイルを、ごみ箱へ入れる(Windows)。入れられたら True。ごみ箱が使えないとき(ほかの OS・ネットワークの場所など)は False"""
+    if sys.platform != "win32" or not os.path.exists(path):
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                        ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                        ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+        FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x0004, 0x0010, 0x0040, 0x0400
+        operation = SHFILEOPSTRUCTW(None, FO_DELETE, os.path.abspath(path) + "\0\0", None,
+                                    FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI, False, None, None)
+        result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
+        return result == 0 and not operation.fAnyOperationsAborted and not os.path.exists(path)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _plugin_file_names(folder: str) -> List[str]:
     """フォルダの中のプラグイン(*.py)を、ファイル名の順に"""
     try:
@@ -8436,6 +8458,14 @@ class PluginHost:
         self._menu_items.append((owner, label))
         self._commands[label] = command
         self._runs[label] = run
+
+    def owner_of(self, label: str) -> str:
+        """メニューの表示名 label を足した、プラグインのファイル名(分からなければ空)"""
+        return next((owner for owner, name in self._menu_items if name == label), "")
+
+    def labels_of(self, owner: str) -> List[str]:
+        """owner のプラグインが足した、メニューの表示名(足した順)"""
+        return [label for item_owner, label in self._menu_items if item_owner == owner]
 
     def _owner_windows(self, owner: str) -> list:
         """owner のプラグインが、いま開いている画面(プラグインの画面の中のものと、別のウインドウのもの)"""
@@ -8754,6 +8784,9 @@ class PluginHubWindow(tk.Toplevel):
             anchor="w", pady=(8, 0))
         self.menu = tk.Menu(self, tearoff=0)
         self.menu.add_command(label="お気に入りにする / 外す", command=self._toggle_favorite)
+        self.menu.add_separator()
+        self.menu.add_command(label="ファイルの場所を開く", command=self._reveal_file)
+        self.menu.add_command(label="このプラグインを削除...", command=self._delete_plugin)
 
         ttk.Separator(self, orient="vertical").pack(side=tk.LEFT, fill=tk.Y)
         self.pane = PluginPane(self, app)
@@ -8819,6 +8852,41 @@ class PluginHubWindow(tk.Toplevel):
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
             self.menu.grab_release()
+
+    def _menu_target(self) -> Tuple[str, str]:
+        """右クリックした行の(表示名, プラグインのファイル名)。行が選ばれていなければ、空"""
+        chosen = self.tree.selection()
+        label = chosen[0] if chosen and chosen[0] != PLUGIN_HUB_SEPARATOR else ""
+        return label, (self.host.owner_of(label) if label else "")
+
+    def _reveal_file(self):
+        """右クリック →「ファイルの場所を開く」: プラグインのファイルを選んだ状態で、フォルダを開く"""
+        _label, name = self._menu_target()
+        path = self.app._plugin_path(name) if name else ""
+        if not path or not os.path.isfile(path):
+            messagebox.showinfo("ファイルの場所を開く", "このプラグインのファイルが、見つかりません。", parent=self)
+            return
+        try:
+            reveal_in_explorer(os.path.realpath(path))
+        except Exception as e:
+            messagebox.showerror("ファイルの場所を開く", f"開けませんでした。\n{e}", parent=self)
+
+    def _delete_plugin(self):
+        """右クリック →「このプラグインを削除...」: 確かめてから、プラグインのファイルを消して、一覧から外す"""
+        label, name = self._menu_target()
+        if not name:
+            return
+        others = [plugin_display_name(x) for x in self.host.labels_of(name) if x != label]
+        text = (f"プラグイン「{plugin_display_name(label)}」を削除しますか?\n\n"
+                f"ファイル: {name}\n"
+                + (f"同じファイルが足している、次の項目も無くなります: {'、'.join(others)}\n" if others else "")
+                + "\n・ファイルは、ごみ箱へ入れます(ごみ箱が使えない場所では、完全に削除します)。\n"
+                "・このプラグインの設定は、残ります。\n"
+                "・配布しているプラグインは、「プラグインを更新...」から、もう一度入れられます。")
+        if not messagebox.askyesno("プラグインを削除", text, icon="warning", default="no", parent=self):
+            return
+        ok, message = self.app._delete_plugin_file(name)
+        (messagebox.showinfo if ok else messagebox.showerror)("プラグインを削除", message, parent=self)
 
     def _toggle_favorite(self):
         label = self.current
@@ -9179,6 +9247,39 @@ class App(tk.Tk):
             return
         for name in names:
             self._load_plugin_file(folder, name)
+
+    def _plugin_path(self, name: str) -> str:
+        """プラグインのファイル名 name の、置いてある場所(プラグインフォルダの中の名前だけを受ける)"""
+        if not name or os.path.basename(name) != name:
+            return ""
+        return os.path.join(get_plugins_dir(), name)
+
+    def _delete_plugin_file(self, name: str) -> Tuple[bool, str]:
+        """
+        プラグインのファイルを消して(ごみ箱へ。使えなければ完全に削除)、読みこんであるものを外す。
+        処理中の画面があるプラグインは、消さない。戻り値: (できたか, 画面に出す文)
+        """
+        path = self._plugin_path(name)
+        if not path or not os.path.isfile(path):
+            return False, f"{name} が、プラグインフォルダに見つかりません。"
+        for window in self.plugin_host._owner_windows(name):
+            worker = getattr(window, "_worker", None)
+            try:
+                if worker is not None and worker.is_alive():
+                    return False, "このプラグインは、いま処理中です。終わってから、もう一度ためしてください。"
+            except Exception:
+                pass
+        in_bin = send_to_recycle_bin(path)
+        if not in_bin:
+            try:
+                os.remove(path)
+            except OSError as e:
+                return False, f"削除できませんでした。\n{e}"
+        self._append_log(f"[プラグイン] {name}: 削除しました({'ごみ箱へ入れました' if in_bin else '完全に削除しました'})")
+        result = self._reload_plugins()
+        if name in result["restart"]:
+            return True, f"{name} を削除しました。\nこのプラグインを止める処理に失敗したので、アプリを起動しなおしてください。"
+        return True, f"{name} を削除しました" + ("(ごみ箱に入っています)。" if in_bin else "。")
 
     def _unload_plugin(self, name: str) -> str:
         """
