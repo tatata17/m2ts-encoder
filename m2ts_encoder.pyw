@@ -1975,6 +1975,29 @@ def probe_streams(path: str, timeout: float = 1800.0) -> Tuple[Optional[List[dic
     return streams, ""
 
 
+# 放送の時刻(PTS)は 33 ビットで数えるので、約26時間半(2^33 / 90000 秒)ごとに 0 へ戻る(折り返す)。
+# 録画の途中でこれをまたぐと、ffmpeg が字幕の時刻だけ直しそこねることがあり、字幕がすべて同じ時刻に固まるうえ、
+# 同時に入れたときは、映像の書き出しが待たされて、極端に遅くなる。
+PTS_WRAP_SECONDS = (1 << 33) / 90000.0
+# 字幕の時刻を直す式(ビットストリームフィルター setts)。合体のときは、録画の先頭を 0 秒にそろえてあるので、
+# 直しそこねた時刻は大きな負の数になる。それにだけ、1周ぶん(2^33。90kHz の刻みで数える)を足す。正しい時刻には、何もしない。
+SUBTITLE_WRAP_FIX = "setts=ts='if(lt(TS*TB,-60),TS+8589934592/(90000*TB),TS)'"
+
+
+def crosses_pts_wrap(streams: List[dict]) -> bool:
+    """録画の途中で、時刻の折り返し(約26時間半ごと)をまたぐか"""
+    container = [st["container_start"] for st in streams if st.get("container_start") is not None]
+    firsts = [st["first_time"] for st in streams if st.get("first_time") is not None]
+    lasts = [st["last_time"] for st in streams if st.get("last_time") is not None]
+    if not (container or firsts) or not lasts:
+        return False
+    start = min(container) if container else min(firsts)
+    if start < PTS_WRAP_SECONDS <= max(lasts):
+        return True                 # 先頭が折り返しの手前で、どれかの流れが折り返しの先まで続く
+    # ffprobe も直しそこねているとき: 折り返しまで半日以内のところから始まるのに、先頭より1時間以上前の時刻のパケットがある
+    return PTS_WRAP_SECONDS - 43200.0 < start < PTS_WRAP_SECONDS and min(firsts + lasts) < start - 3600.0
+
+
 # 2本目の音声のパケット数が1本目のこの割合を下回ったら「解説放送」とみなす
 AUDIO_DESC_RATIO = 0.9
 
@@ -2260,10 +2283,17 @@ def resolve_auto_options(
         start_candidates = [st["first_time"] for st in streams if st.get("first_time") is not None]
     if start_candidates:
         o["post_ts_offset"] = float(min(start_candidates))
+    wrap = bool(o["subs"]) and o["container"] == "mkv" and crosses_pts_wrap(streams)
+    if wrap:
+        o["sub_ts_wrap"] = True
+        o["sub_postmux"] = True
+        notes.append("この録画は、途中で時刻の数えなおし(約26時間半ごとの折り返し)をまたぎます"
+                     "(同時に入れると、字幕の時刻が固まって、エンコードが極端に遅くなることがあるため)")
     if o["subs"] and o["container"] == "mkv" and o.get("sub_postmux"):
         if sub_early_note:
             notes.append(sub_early_note)
-        notes.append("→ 字幕はエンコード後に元のm2tsから合体します(同時に入れると長い番組で落ちることがあるため)")
+        notes.append("→ 字幕はエンコード後に元のm2tsから合体します(同時に入れると長い番組で落ちることがあるため)"
+                     + ("。合体するときに、字幕の時刻を直します" if wrap else ""))
     return o, notes
 
 
@@ -2982,6 +3012,7 @@ DEFAULT_ENCODE_OPTIONS: Dict[str, object] = {
     "auto_select": False,    # おまかせ: mkv/mp4・CATV・インターレース・モノラル二か国語まで、ファイルごとに全部自動で決める
     "auto": False,           # ffprobeで字幕・音声の中身を調べ、空/存在しないトラックを自動で外す
     "audio_tracks": "all",   # "all"=全音声 / "first"=1本目だけ(存在しない音声トラックでの失敗対策。NHK等)
+    "sub_ts_wrap": False,    # 録画の途中で時刻の折り返しをまたぐ(字幕を合体するときに、字幕の時刻を直す)。おまかせが決める
     "sub_postmux": False,    # 字幕は、字幕なしでエンコードした後に元のm2tsから合体する(試験的。ffmpegが失敗しても終了コード0を返す場合があり、その時も合体まで進んでしまう)
 }
 
@@ -3038,7 +3069,7 @@ def normalize_encode_options(options: Optional[Dict[str, object]]) -> Dict[str, 
         merged["qp"] = max(0, min(51, int(merged["qp"])))
     except (TypeError, ValueError):
         merged["qp"] = 32
-    for key in ("catv", "subs", "cuda", "hvc1", "aspect", "sub_postmux"):
+    for key in ("catv", "subs", "cuda", "hvc1", "aspect", "sub_postmux", "sub_ts_wrap"):
         merged[key] = bool(merged[key])
     return merged
 
@@ -3287,6 +3318,8 @@ def build_postmux_command(options: Optional[Dict[str, object]]) -> Optional[str]
             parts += [f"-metadata:s:a:{n}", "language=jpn", f"-metadata:s:a:{n}", "title=%M2TS_TITLE_DESC%"]
         else:
             parts += [f"-metadata:s:a:{n}", "language=eng"]
+    if subs and o.get("sub_ts_wrap") and o.get("post_ts_offset") is not None:
+        parts += ["-bsf:s", f'"{SUBTITLE_WRAP_FIX}"']
     parts += ["-dn", "-ignore_unknown", f'"%1.withsub{ext}"']
     return " ".join(parts)
 
@@ -3808,7 +3841,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.09.1"
+APP_VERSION = "2026.12.12.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5

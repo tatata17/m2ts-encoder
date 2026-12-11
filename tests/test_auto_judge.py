@@ -74,6 +74,64 @@ class SparseSubtitles(Case):
         self.assertEqual([m._fmt_gap(v) for v in (29.9, 119.4, 119.9, 299.9)], ["30秒", "119秒", "約2分", "約5分"])
 
 
+WRAP = (1 << 33) / 90000.0            # 時刻の折り返し(約26時間半)
+
+
+def around_wrap(start, length=885.0, sub_more=None):
+    """start 秒から始まる、15分ほどの録画(字幕は1秒おき)"""
+    sub = {"first_time": start + 1.0, "last_time": start + length - 1.0, "max_gap": 1.0}
+    sub.update(sub_more or {})
+    streams = [
+        stream(0, "video", 0x100, 26500, first_time=start, last_time=start + length),
+        stream(1, "audio", 0x110, 41000, first_time=start, last_time=start + length),
+        stream(2, "subtitle", 0x130, 1180, **sub),
+    ]
+    for st in streams:
+        st["container_start"] = start
+    return streams
+
+
+class TimestampWrap(Case):
+    """録画の途中で、時刻の折り返しをまたぐとき: 字幕はあとから合体して、時刻を直す"""
+
+    def test_recording_that_crosses_the_wrap(self):
+        o, notes, command = judge(around_wrap(WRAP - 120.3))
+        self.assertTrue(o["sub_ts_wrap"] and o["sub_postmux"])
+        self.assertNotIn("0:s", command)                         # エンコードには、字幕を入れない
+        merge = m.build_postmux_command(o)
+        self.assertIn('-bsf:s "' + m.SUBTITLE_WRAP_FIX + '"', merge)
+        self.assertIn("-copyts -itsoffset -%.6f" % (WRAP - 120.3), merge)
+        self.assertTrue(any("折り返し" in note for note in notes))
+        self.assertTrue(any("字幕の時刻を直します" in note for note in notes))
+
+    def test_recording_before_or_after_the_wrap_is_left_alone(self):
+        for start in (WRAP - 1020.1, 100.0, WRAP + 5.0, 3600.0):
+            o, notes, command = judge(around_wrap(start))
+            self.assertFalse(o.get("sub_ts_wrap"), start)
+            self.assertFalse(o.get("sub_postmux"), start)
+            self.assertIn("-map 0:s", command)
+            self.assertFalse(any("折り返し" in note for note in notes))
+
+    def test_wrap_is_noticed_even_when_ffprobe_did_not_fix_the_subtitle_times(self):
+        """ffprobe も字幕の時刻を直しそこねて、折り返したあとの字幕が 0 秒あたりに見えているとき"""
+        streams = around_wrap(WRAP - 120.3, sub_more={"first_time": 0.4, "last_time": WRAP - 1.0})
+        streams[0]["last_time"] = streams[1]["last_time"] = None      # 映像・音声の終わりが分からなくても、気づく
+        self.assertTrue(m.crosses_pts_wrap(streams))
+
+    def test_sparse_subtitles_on_a_wrap_get_one_merge_with_the_fix(self):
+        o, notes, _command = judge(around_wrap(WRAP - 400.0, sub_more={"max_gap": 45.0}))
+        self.assertTrue(o["sub_ts_wrap"] and o["sub_postmux"])
+        self.assertEqual(m.build_postmux_command(o).count("-bsf:s"), 1)
+
+    def test_fix_is_not_added_without_the_wrap(self):
+        o, _notes, _command = judge(plain({"last_time": 6004.0, "max_gap": 119.9}))       # まばらな字幕(折り返しは無い)
+        self.assertTrue(o["sub_postmux"])
+        self.assertNotIn("setts", m.build_postmux_command(o))
+
+    def test_wrap_constant(self):
+        self.assertAlmostEqual(m.PTS_WRAP_SECONDS, 95443.7176889, places=6)
+        self.assertIn("8589934592", m.SUBTITLE_WRAP_FIX)                 # 2^33
+
 class TwoVideos(Case):
     def test_content_on_the_second_set(self):
         """本編がサブチャンネル(2本目の映像)にあるとき、その映像と、同じ組の音声・字幕だけを入れる"""
