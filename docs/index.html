@@ -118,6 +118,7 @@ td:first-child{min-width:8.5em}
 
 /* 小さなカード */
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0}
+.cards.wide{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;box-shadow:var(--shadow)}
 .card h4{margin:0 0 4px;font-size:15px;color:var(--accent)}
 .card p{margin:0;font-size:14.5px;line-height:1.7}
@@ -429,7 +430,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
 <section id="more">
   <h2><span class="n">06</span>その他の機能</h2>
   <h3>「ツール」メニュー</h3>
-  <div class="cards">
+  <div class="cards wide">
     <div class="card"><h4>変換済みm2tsを削除</h4><p>メニュー「ツール」。変換済み(mkv/mp4がある)の元m2tsをまとめて削除します。mkv/mp4は削除しません。ノイズ検査が未完了・中断のものは対象になりません。</p></div>
     <div class="card"><h4>作品ごとに仕分け</h4><p>メニュー「ツール」→「仕分け」。「まとめて仕分け(チャンネル別→作品ごと)」なら、チャンネル別の仕分けのあと、続けてこの画面が開きます。仕分け済みの放送局フォルダの中を、作品名のフォルダに分けます。ファイルごとに移動先を選べ、直前の1回は元に戻せます。作品名は、同じ放送局の他の番組名と見比べて、複数の回に共通する名前(空白を含めて)を自動で提案します(1本だけの番組は動かしません)。</p></div>
     <div class="card"><h4>二重にエンコードしたファイルを探して削除</h4><p>番組名・放送日・開始時刻が同じ変換済みmkv/mp4を組にして並べ、残す/削除を1本ずつ決めてまとめて削除します。対のcsvも一緒に削除します(ごみ箱には入りません)。</p></div>
@@ -446,7 +447,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:22px 0;color:var
     <div class="card"><h4>切替のある録画を、TsSplitterで分割してから変換</h4><p>メニュー「設定」(最初からON)。録画の途中で本チャンネル⇔サブチャンネルが切り替わるファイルを、エンコードの前に自動で分けます。しくみは、下の「切替のある録画の分割」を見てください。</p></div>
   </div>
   <h3>画面・ファイルまわり</h3>
-  <div class="cards">
+  <div class="cards wide">
     <div class="card"><h4>読み取るフォルダを変える</h4><p>画面上の「フォルダを変更...」で、読み取るフォルダを選べます。選んだフォルダは次回も使われ、「このアプリのフォルダに戻す」で既定に戻せます。</p></div>
     <div class="card"><h4>右クリックメニュー</h4><p>元のファイルを再生・場所を開く / エンコード後のファイルを再生・場所を開く / エンコード診断 / ノイズ検査 / rplsから番組情報を再取得(BDAV用)。</p></div>
     <div class="card"><h4>一覧をCSVに保存</h4><p>メニュー「ファイル」から。</p></div>
