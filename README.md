@@ -82,3 +82,13 @@ Python を自分で入れて、`m2ts_encoder.pyw` を好きなフォルダに置
 ## 開発者向け
 
 [docs/DEVELOPING.md](docs/DEVELOPING.md) を参照してください。
+
+## ライセンス
+
+[MIT ライセンス](LICENSE)です。自由に使って、改造して、配布してかまいません(連絡は不要です。配るときは、`LICENSE` の文を一緒に付けてください。無保証です)。
+
+ただし、次のものは、それぞれの作者のライセンスに従います。
+
+- TsSplitter(`m2ts_encoder.pyw` に埋め込み): 同梱の説明書に「改変や再配布はご自由にどうぞ」とあるもの
+- qrcode(`qrcode-8.2-py3-none-any.whl`): BSD ライセンス(ライセンス文は、whl の中)
+- インストーラーに入る Python、Android アプリに入る ZXing・AndroidX: それぞれのライセンス
