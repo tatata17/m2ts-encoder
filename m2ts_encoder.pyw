@@ -3883,7 +3883,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.22.1"
+APP_VERSION = "2026.12.22.2"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -8391,34 +8391,87 @@ def open_folder_in_explorer(folder: str) -> None:
     os.startfile(real if os.path.isdir(real) else folder)  # type: ignore[attr-defined]
 
 
-def recycle_bin_accepts(path: str) -> Optional[bool]:
+def _recycle_bin_used(root: str) -> Optional[int]:
+    """root(例: "D:\\\\")のドライブのごみ箱に、いま入っている大きさ(バイト)。調べられなければ None"""
+    import ctypes
+
+    class SHQUERYRBINFO(ctypes.Structure):
+        if ctypes.sizeof(ctypes.c_void_p) == 4:
+            _pack_ = 1
+        _fields_ = [("cbSize", ctypes.c_uint32), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
+
+    info = SHQUERYRBINFO(ctypes.sizeof(SHQUERYRBINFO), 0, 0)
+    if ctypes.windll.shell32.SHQueryRecycleBinW(ctypes.c_wchar_p(root), ctypes.byref(info)) != 0:
+        return None
+    return int(info.i64Size)
+
+
+def default_bin_capacity(total: int) -> int:
+    """ごみ箱の最大サイズを一度も決めていないドライブで、Windows が使う大きさ: 40GB までは 10%、それより上は 5%"""
+    first = min(total, 40 * 1024 ** 3)
+    return first // 10 + (total - first) // 20
+
+
+def recycle_bin_state(path: str) -> str:
     """
-    path が、ごみ箱に入るか(True / False。調べられなければ None)。
-    Windows は、ごみ箱に入らないもの(大きすぎる・ごみ箱の無い場所)を、そのまま完全に削除してしまうので、先に確かめる。
+    path を、いま、ごみ箱に入れられるか。
+      "ok" 入る / "none" ごみ箱が無い・使わない設定 / "big" ごみ箱の最大サイズより大きい
+      "full" 入れると、最大サイズを超える / "unknown" 調べられない
+    Windows は、入らないもの(none・big)を、そのまま完全に削除する。full のときは、入るかわりに、前に入れた古いものを
+    だまって完全に削除する(実際に確かめた動き)。どちらも困るので、先に調べる。
+    USB の外付け HDD / SSD は、ふつう「固定ドライブ」(3)に見えて、ごみ箱がある。USB メモリ・ネットワークの場所には無い。
     """
     if sys.platform != "win32":
-        return False
+        return "none"
     try:
         import ctypes
         import winreg
         kernel32 = ctypes.windll.kernel32
         root = ctypes.create_unicode_buffer(1024)
         if not kernel32.GetVolumePathNameW(os.path.abspath(path), root, len(root)):
-            return None
-        if kernel32.GetDriveTypeW(root.value) != 3:             # 3 = PC につないだドライブ。ネットワーク・USBメモリなどには、ごみ箱が無い
-            return False
+            return "unknown"
+        if kernel32.GetDriveTypeW(root.value) != 3:
+            return "none"
         volume = ctypes.create_unicode_buffer(64)
         if not kernel32.GetVolumeNameForVolumeMountPointW(root.value, volume, len(volume)):
-            return None
+            return "unknown"
+        used = _recycle_bin_used(root.value)
+        if used is None:
+            return "unknown"
         guid = volume.value[volume.value.index("{"):volume.value.index("}") + 1]
         key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume" + "\\" + guid
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
-            if winreg.QueryValueEx(handle, "NukeOnDelete")[0]:   # 「ごみ箱に入れずに、すぐ削除する」になっている
-                return False
-            capacity = int(winreg.QueryValueEx(handle, "MaxCapacity")[0]) * 1024 * 1024
-        return os.path.getsize(path) <= capacity
+        values = {}                                      # まだ一度もごみ箱を使っていないドライブには、記録が無いことがある
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                for name in ("NukeOnDelete", "MaxCapacity"):
+                    try:
+                        values[name] = int(winreg.QueryValueEx(handle, name)[0])
+                    except FileNotFoundError:
+                        pass
+        except FileNotFoundError:
+            pass
+        if values.get("NukeOnDelete"):                   # 「ごみ箱に入れずに、すぐ削除する」になっている
+            return "none"
+        if "MaxCapacity" in values:
+            capacity = values["MaxCapacity"] * 1024 * 1024
+        else:
+            capacity = default_bin_capacity(shutil.disk_usage(root.value).total)
+        size = os.path.getsize(path)
+        if size > capacity:
+            return "big"
+        return "ok" if used + size <= capacity else "full"
     except Exception:  # noqa: BLE001
-        return None
+        return "unknown"
+
+
+_BIN_OFF_HINT = "完全に削除してよければ、メニュー「設定」の「録画の削除は、ごみ箱へ入れる」をOFFにしてください"
+_BIN_REFUSED = {
+    "none": "この場所にはごみ箱が無い(ネットワーク・USBメモリなど)か、ごみ箱を使わない設定なので、削除していません。" + _BIN_OFF_HINT,
+    "big": "ごみ箱の最大サイズより大きいので、削除していません。" + _BIN_OFF_HINT,
+    "full": "ごみ箱がいっぱいなので、削除していません(入れると、前に入れたものが完全に消えます)。"
+            "ごみ箱を空にするか、ごみ箱のプロパティで最大サイズを大きくしてください",
+    "unknown": "ごみ箱に入るかを確かめられないので、削除していません。PC の画面から削除してください",
+}
 
 
 def delete_file(path: str, to_bin: bool, interactive: bool = True) -> None:
@@ -8430,10 +8483,9 @@ def delete_file(path: str, to_bin: bool, interactive: bool = True) -> None:
     if not to_bin:
         os.remove(path)
         return
-    accepts = recycle_bin_accepts(path)
-    if accepts is False or (accepts is None and not interactive):
-        raise OSError("ごみ箱に入れられない(大きすぎる・ごみ箱の無い場所など)ので、削除していません。"
-                      "完全に削除してよければ、メニュー「設定」の「録画の削除は、ごみ箱へ入れる」をOFFにしてください")
+    state = recycle_bin_state(path)
+    if state != "ok" and not (state == "unknown" and interactive):     # 調べられなくても、人がいれば、Windows が確認を出す
+        raise OSError(_BIN_REFUSED[state])
     if not send_to_recycle_bin(path, warn=interactive):
         raise OSError("ごみ箱に入れられませんでした(ほかのソフトで開いている、または取り消された)")
 
@@ -8466,27 +8518,49 @@ def keep_awake(enabled: bool):
             set_execution_state(_ES_CONTINUOUS)
 
 
-OUTPUT_SIZE_RATIO = 0.5      # 変換後の大きさの目安(元の録画の半分)。開始前の案内に使う
+OUTPUT_SIZE_RATIO = 0.5      # 変換後の大きさの目安(元の録画の何倍か)。QP 32 のとき。それより大きい QP でも、これより小さくは見積もらない
+OUTPUT_SIZE_MAX_RATIO = 2.0  # 目安の上限(QP がとても小さいと、元の録画より大きくなることがある)
 OUTPUT_SIZE_MIN_RATIO = 0.1  # これも空いていなければ、変換を始めない
 
 
-def find_space_shortages(paths: List[str]) -> List[Tuple[str, int, int]]:
+def output_ratio_for_qp(qp: int) -> float:
+    """QP から、変換後の大きさの目安(元の何倍か)。QP が 6 小さくなるごとに、およそ2倍になる"""
+    return max(OUTPUT_SIZE_RATIO, min(OUTPUT_SIZE_MAX_RATIO, OUTPUT_SIZE_RATIO * 2 ** ((32 - qp) / 6)))
+
+
+def output_ratio_for_batch(text: str) -> float:
+    """バッチの中身から、変換後の大きさの目安を決める。映像を無変換で写すなら 1.0、画質の指定が読めればその目安、読めなければ 0.5"""
+    ratios = []
+    for line in re.findall(r"(?mi)^[ \t@]*(?:\"[^\"\n]*ffmpeg(?:\.exe)?\"|ffmpeg(?:\.exe)?)[ \t].*$", text):
+        codecs = re.findall(r"(?:-c:v(?::\d+)?|-vcodec|-codec:v(?::\d+)?)\s+(\S+)", line)
+        if (codecs and codecs[-1].lower() == "copy") or (not codecs and re.search(r"-(?:c|codec)\s+copy\b", line)):
+            ratios.append(1.0)
+            continue
+        values = [int(q) for q in re.findall(r"-(?:qp|cq|qp_i|global_quality)(?::v)?\s+(\d+)", line)]
+        values += [int(q) + 4 for q in re.findall(r"-crf(?::v)?\s+(\d+)", line)]      # crf は、QP より 4 ほど小さい値で同じくらい
+        if values:
+            ratios.append(output_ratio_for_qp(min(values)))
+    return max(ratios, default=OUTPUT_SIZE_RATIO)
+
+
+def find_space_shortages(jobs: List[Tuple[str, float]]) -> List[Tuple[str, int, int]]:
     """
-    これから変換する録画について、出力先(録画と同じ場所)の空きが、目安より少ないドライブを返す: [(場所, 空き, 要る目安)]
-    目安は、変換後の大きさの合計と、いちばん大きい1本ぶんの作業用。実際の大きさは、映像によって変わる。
+    これから変換する録画 [(パス, 変換後の大きさの目安=元の何倍か)] について、空きが目安より少ないドライブを返す: [(場所, 空き, 要る目安)]
+    前提: 出力は、録画と同じフォルダにできる(本体の設定と、内蔵のバッチは、必ずそうなる。自作のバッチは、書き方しだい)。
+    目安は、変換後の大きさの合計と、いちばん大きい1本ぶんの作業用(字幕などを合体するとき、同じ大きさの作業用ファイルができる)。
     """
     groups: Dict[object, dict] = {}
-    for path in paths:
+    for path, ratio in jobs:
         folder = os.path.dirname(path) or "."
         try:
             size, device = os.path.getsize(path), os.stat(folder).st_dev
         except OSError:
             continue
         group = groups.setdefault(device, {"folder": folder, "sizes": []})
-        group["sizes"].append(size)
+        group["sizes"].append(size * ratio)
     result = []
     for group in groups.values():
-        need = int((sum(group["sizes"]) + max(group["sizes"])) * OUTPUT_SIZE_RATIO)
+        need = int(sum(group["sizes"]) + max(group["sizes"]))
         try:
             free = shutil.disk_usage(group["folder"]).free
         except OSError:
@@ -12605,16 +12679,33 @@ class App(tk.Tk):
         if self._confirm_free_space(queue_items):
             self._begin_encoding(queue_items)
 
-    def _confirm_free_space(self, iids: List[str]) -> bool:
-        """空きが足りなくなりそうなら知らせて、続けるかを聞く。戻り値: 始めてよいか"""
-        shortages = find_space_shortages([self.row_data[iid]["path"] for iid in iids])
+    def _output_ratio(self, bat_path: Optional[str]) -> float:
+        """この設定・バッチで変換したときの、大きさの目安(元の録画の何倍か)"""
+        bat_path = bat_path or ""
+        try:
+            if bat_path.startswith(PRESET_PREFIX):
+                options = self._preset_options_map().get(bat_path[len(PRESET_PREFIX):])
+                return output_ratio_for_qp(int(normalize_encode_options(options)["qp"]))
+            if bat_path.startswith(EMBEDDED_BAT_PREFIX):
+                return output_ratio_for_batch(DEFAULT_BAT_SCRIPTS.get(bat_path[len(EMBEDDED_BAT_PREFIX):], ""))
+            with io.open(bat_path, "r", encoding="utf-8", errors="replace") as f:
+                return output_ratio_for_batch(f.read())
+        except (OSError, ValueError):
+            return OUTPUT_SIZE_RATIO
+
+    def _confirm_free_space(self, iids: List[str], bat_path: Optional[str] = None) -> bool:
+        """空きが足りなくなりそうなら知らせて、続けるかを聞く(bat_path を渡さなければ、行に割り当ててある設定で見積もる)。戻り値: 始めてよいか"""
+        shortages = find_space_shortages(
+            [(self.row_data[iid]["path"], self._output_ratio(bat_path or self.row_data[iid].get("bat_path"))) for iid in iids])
         if not shortages:
             return True
         lines = "\n".join(f"・{folder}\n   空き {format_gb(free)} / 要る目安 {format_gb(need)}" for folder, free, need in shortages)
         return messagebox.askyesno(
             "空き容量の確認",
             "ドライブの空きが、途中で足りなくなるかもしれません。\n\n" + lines +
-            "\n\n(目安は、変換後の大きさを元の録画の半分として計算しています。実際の大きさは、映像によって変わります)\n\nこのまま始めますか?",
+            "\n\n目安の計算のしかた:\n・出力は、録画と同じフォルダにできるものとしています(自作のバッチで別の場所に出すときは、あてはまりません)\n"
+            "・大きさは、設定の画質(QP)から見積もっています。QP 32 以上で元の録画の半分、QP 26 で同じくらい、無変換は同じ大きさです\n"
+            "・実際の大きさは、映像によって変わります。切替のある録画を分割するときは、さらに元と同じくらい要ります\n\nこのまま始めますか?",
             icon="warning", parent=self)
 
     def _begin_encoding(self, queue_items: List[str]):
@@ -12692,7 +12783,7 @@ class App(tk.Tk):
         message += "続行しますか?"
         if not messagebox.askyesno("再エンコードの確認", message):
             return
-        if not self._confirm_free_space(targets):
+        if not self._confirm_free_space(targets, bat_path):
             return
 
         for iid in targets:
@@ -12871,6 +12962,14 @@ class App(tk.Tk):
             data["reencode_old"] = (plan, stash)
             self.encode_queue.put(("log", f"[再エンコード] 退避: {os.path.basename(plan)} → {os.path.basename(stash)}"))
 
+        def run_again():
+            """同じ行を、すぐ次に、もう一度処理する。元の名前に戻した変換済みファイルは、次も、始める前に退避する
+            (退避しないと、やりなおしの出力と同じ名前のとき、掃除で一緒に消えてしまう)"""
+            if plan and os.path.isfile(plan):
+                data["reencode_plan"] = plan
+            self.encode_queue.put(("status", iid, "待機中", index, total))
+            work.insert(pos, iid)
+
         self.encode_queue.put(("status", iid, "エンコード中", index, total))
 
         # 本チャンネル⇔サブチャンネルの切替がある録画は、先にTsSplitterで分割する
@@ -12915,8 +13014,7 @@ class App(tk.Tk):
             # GPUでの縞取りが原因かもしれないので、まず縞取りだけCPUに戻して、やりなおす
             data["no_gpu_deint"] = True
             self.encode_queue.put(("log", "[やりなおし] GPUで縞取りをする変換に失敗したため、縞取りをCPUに戻してやりなおします"))
-            self.encode_queue.put(("status", iid, "待機中", index, total))
-            work.insert(pos, iid)
+            run_again()
             return
         if failed and self._last_cuda_surfaces and is_preset and not data.get("cuda_low_threads") \
                 and not data.get("cpu_decode") and not self.stop_requested:
@@ -12925,8 +13023,7 @@ class App(tk.Tk):
             data["cuda_low_threads"] = True
             self.encode_queue.put(("log", "[やりなおし] CUDA(GPU)のデコードで作業用の領域が足りなかったため、"
                                           "デコードのスレッド数を減らしてやりなおします"))
-            self.encode_queue.put(("status", iid, "待機中", index, total))
-            work.insert(pos, iid)
+            run_again()
             return
 
         # 失敗したときは、切替が見つけられなかっただけかもしれないので、分割して試しなおす
@@ -12946,8 +13043,7 @@ class App(tk.Tk):
             data["cpu_decode"] = True
             self.encode_queue.put(("log", "[やりなおし] CUDA(GPU)のデコードに失敗したため、"
                                           "このファイルだけCPUでデコードしてやりなおします"))
-            self.encode_queue.put(("status", iid, "待機中", index, total))
-            work.insert(pos, iid)
+            run_again()
             return
         if failed and self._last_cuda_failure:
             self.encode_queue.put(("log", "[注意] CUDA(GPU)でのデコードに失敗し、CPUでのデコードでも変換できませんでした"
@@ -12967,7 +13063,7 @@ class App(tk.Tk):
             size, free = os.path.getsize(path), shutil.disk_usage(os.path.dirname(path) or ".").free
         except OSError:
             return False
-        if free >= size * OUTPUT_SIZE_RATIO:
+        if free >= size * self._output_ratio(self.row_data[iid].get("bat_path")):
             return False
         if free >= size * OUTPUT_SIZE_MIN_RATIO:
             self.encode_queue.put(("log", f"[注意] ドライブの空きが少なく、途中で足りなくなるかもしれません(空き {format_gb(free)} / 録画 {format_gb(size)})"))
@@ -13558,6 +13654,12 @@ class App(tk.Tk):
                         pass
                 if removed:
                     self.encode_queue.put(("log", f"[掃除] 失敗した変換の残骸を削除しました: {', '.join(removed)}"))
+                output_path = None
+
+            # 再エンコードの失敗で、出力が無く、あいまい一致で同じ番組の別のファイルを拾ったとき。今回の出力ではないので、
+            # 名前を変えたり、下の後始末で消したりしない
+            if diag_label == "失敗" and output_path and os.path.basename(output_path) in snapshot_before \
+                    and os.path.basename(output_path) not in new_names:
                 output_path = None
 
             # バッチ内のcmd.exeによる置換に頼らず、Python側で番組名から直接

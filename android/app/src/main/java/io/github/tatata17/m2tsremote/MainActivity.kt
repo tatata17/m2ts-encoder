@@ -918,10 +918,18 @@ class MainActivity : Activity() {
         targets.take(8).forEach { names.append("・").append(it.program.ifBlank { it.file }).append('\n') }
         if (targets.size > 8) names.append("…ほか ${targets.size - 8} 件\n")
         val skipped = if (selected.isNotEmpty()) selected.size - targets.size else 0
+        // ごみ箱へ入れるかは、PC の設定で決まる。それを知らせてこない古いプラグインのときは、どちらとも言い切らない
+        val where = when {
+            !current.has("delete_to_bin") ->
+                "PC の設定で「録画の削除は、ごみ箱へ入れる」をONにしていなければ、ごみ箱には入らず、元に戻せません。"
+            current.optBoolean("delete_to_bin") ->
+                "PC の設定のとおり、ごみ箱へ入れます(ごみ箱に入らないものは、消さずに知らせます)。"
+            else -> "ごみ箱には入らず、元に戻せません(PC の設定で、ごみ箱へ入れるようにもできます)。"
+        }
         AlertDialog.Builder(this)
             .setTitle("元ファイルを ${targets.size} 件、削除しますか")
             .setMessage("PC にある、変換済みの録画の元のファイル(m2ts / ts)を削除します。\n" +
-                "ごみ箱には入らず、元に戻せません。変換後の mkv / mp4 は消しません。\n\n" + names +
+                where + "\n変換後の mkv / mp4 は消しません。\n\n" + names +
                 (if (skipped > 0) "\n選んだうち $skipped 件は、変換済みでないので、削除しません。" else ""))
             .setNegativeButton("やめる", null)
             .setPositiveButton("削除する") { _, _ -> sendDelete(targets.map { it.id }) }
