@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import unittest
+from unittest import mock
 
 from support import m, Case
 
@@ -158,6 +159,23 @@ class Install(Case):
         self.patch("_http_get", get)
         with self.assertRaisesRegex(m.PluginUpdateError, "ダウンロードできませんでした"):
             m.install_plugin_file(self.dir, entry(), "http://example.invalid/")
+
+    def test_failed_swap_puts_the_old_plugin_back(self):
+        """入れかえの途中で失敗しても、前の版が使えるまま残る(プラグインが消えない)"""
+        self.write("a_plugin.py", b"old")
+        self.patch("_http_get", lambda url, timeout=15.0: GOOD)
+        real = os.replace
+
+        def replace(src, dst):
+            if src.endswith(".part"):
+                raise PermissionError("使用中")
+            return real(src, dst)
+        with mock.patch.object(m.os, "replace", replace):
+            with self.assertRaisesRegex(m.PluginUpdateError, "置けませんでした"):
+                m.install_plugin_file(self.dir, entry(), "http://example.invalid/")
+        self.assertEqual(self.tree(), ["a_plugin.py"])
+        with open(os.path.join(self.dir, "a_plugin.py"), "rb") as f:
+            self.assertEqual(f.read(), b"old")
 
 
 class OldUpdaterPlugin(Case):

@@ -80,6 +80,7 @@ if sys.platform == "win32":
         pass
 
 import csv
+import contextlib
 import datetime
 import io
 import json
@@ -3051,6 +3052,9 @@ def normalize_encode_options(options: Optional[Dict[str, object]]) -> Dict[str, 
         merged["wide_probe"] = True
     if options and options.get("cuda_low_threads"):
         merged["cuda_low_threads"] = True
+    for key in ("drop_corrupt", "gpu_deint"):   # メニュー「設定」のON/OFF(実行のときに入れる。設定そのものには保存しない)
+        if options and options.get(key):
+            merged[key] = True
     if options and options.get("audio_desc"):
         merged["audio_desc"] = True  # 2本目が解説放送とみなされた(ffprobe判定の結果)
     if merged["container"] not in ("mkv", "mp4"):
@@ -3152,6 +3156,32 @@ def resolve_encoder(choice: str, available: Optional[Dict[str, bool]]) -> str:
     return "nvenc"
 
 
+DROP_CORRUPT_ARGS = ["-fflags", "+discardcorrupt"]
+_BATCH_DROP_CORRUPT_RE = re.compile(r'(?m)^(ffmpeg\b.*?) -i ("[^"\r\n]*") -fflags \+discardcorrupt(?= )')
+
+
+def enable_drop_corrupt_in_batch(text: str) -> str:
+    """内蔵バッチの ffmpeg の行で、「壊れたデータを捨てる」指定を、効く位置(-i の前)に移す"""
+    return _BATCH_DROP_CORRUPT_RE.sub(r'\1 -fflags +discardcorrupt -i \2', text)
+
+
+def uses_gpu_deint(options: Optional[Dict[str, object]]) -> bool:
+    """この設定で、縞取り(インターレース解除)も GPU で行うか。GPU でデコードするときだけ"""
+    o = normalize_encode_options(options)
+    return bool(o.get("gpu_deint") and o["cuda"] and o["deint"] in ("yadif", "bwdif") and get_active_encoder() == "nvenc")
+
+
+def ffmpeg_has_filter(name: str) -> bool:
+    """いま使う ffmpeg に、そのフィルターが入っているか"""
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    try:
+        done = subprocess.run([find_ffmpeg() or "ffmpeg", "-hide_banner", "-filters"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(line.split()[1:2] == [name] for line in done.stdout.decode("ascii", errors="replace").splitlines())
+
+
 def build_ffmpeg_command(options: Optional[Dict[str, object]], input_expr: str = '"%1"') -> Tuple[str, str]:
     """
     設定からffmpegコマンド行(cmd.exe用の文字列)と出力拡張子(".mkv"/".mp4")を作る。
@@ -3176,7 +3206,12 @@ def build_ffmpeg_command(options: Optional[Dict[str, object]], input_expr: str =
         parts += ["-scan_all_pmts", "1", "-probesize", "500M", "-analyzeduration", "500M"]
     elif o.get("wide_probe"):
         parts += WIDE_PROBE_ARGS
-    parts += ["-i", input_expr, "-fflags", "+discardcorrupt"]
+    if o.get("drop_corrupt"):
+        # 壊れた印の付いたデータを、読みこむときに捨てる。入力用の指定なので、-i より前に書いたときだけ効く
+        parts += DROP_CORRUPT_ARGS + ["-i", input_expr]
+    else:
+        # -i の後ろの指定は、効いていない(捨てない)。これまでの変換と同じ結果になるように、そのまま残す
+        parts += ["-i", input_expr] + DROP_CORRUPT_ARGS
     # 映像が2本以上ある録画では、自動判定が選んだ本編の映像だけを入れる(ふつうは 0:v=映像すべて)
     v_map = f"0:v:{o['video_ordinal']}" if "video_ordinal" in o else "0:v"
 
@@ -3215,12 +3250,13 @@ def build_ffmpeg_command(options: Optional[Dict[str, object]], input_expr: str =
     parts += ["-c:v", _ENCODER_CODEC.get(encoder, "hevc_nvenc")]
 
     filters: List[str] = []
+    gpu_deint = uses_gpu_deint(o)
+    if gpu_deint:
+        filters.append(f"{o['deint']}_cuda=1")      # 縞取りまで GPU で済ませてから、CPU 側のメモリに下ろす
     if use_cuda:
         filters += ["hwdownload", "format=nv12"]
-    if o["deint"] == "yadif":
-        filters.append("yadif=1")
-    elif o["deint"] == "bwdif":
-        filters.append("bwdif=1")
+    if o["deint"] in ("yadif", "bwdif") and not gpu_deint:
+        filters.append(f"{o['deint']}=1")
     if use_cuda:
         filters.append("format=yuv420p")
     if filters:
@@ -3302,6 +3338,8 @@ def build_postmux_command(options: Optional[Dict[str, object]]) -> Optional[str]
         # 追加する側の時刻を、元のm2tsの先頭(container start)を0として揃える。何も指定しないと、
         # 途中から始まる音声・字幕が、追加した側の先頭(0秒)に詰められてしまう
         parts += ["-copyts", "-itsoffset", f"{-float(o['post_ts_offset']):.6f}"]
+    if o.get("drop_corrupt"):
+        parts += DROP_CORRUPT_ARGS
     parts += ["-i", '"%1"', "-map", "0"]
     for k in audio:
         parts += ["-map", f"1:a:{k}"]
@@ -3400,7 +3438,7 @@ TOOLTIP_TEXTS = {
     "残す(この行)": "選んだ行を「残す」にします。",
     "この組を最初の提案に戻す": "選んだ行の組を、最初の提案(1本だけ残す。長さが違う組は全部残す)に戻します。",
     "ファイルの場所を開く": "選んだ行のファイルを、エクスプローラーで開きます。",
-    "実行(削除の行を削除する)": "「削除」の行の動画と、対のcsvを削除します。ごみ箱には入らず、元に戻せません。",
+    "実行(削除の行を削除する)": "「削除」の行の動画と、対のcsvを削除します。ふだんは、ごみ箱には入らず、元に戻せません(メニュー「設定」で、ごみ箱へ入れるようにもできます)。",
     "読み直す": "変換済みの一覧を読み直して、二重のものを探し直します(手で決めた内容は消えます)。",
     "1つのtxtに書き出す...": "選んだログを、1つのtxtにまとめて書き出します(見出し付き。AIや他の人に見せる時に便利です)。",
     "1件ずつ書き出す...": "選んだログを、1件ずつ別のtxtにして、選んだフォルダに書き出します。",
@@ -3544,7 +3582,7 @@ MENU_TIPS = {
     "まとめて仕分け(チャンネル別→作品ごと)...": "チャンネル別の仕分けを行い、終わったら続けて「作品ごとに仕分け」の画面を開きます。いつもの2段階をひと続きでできます。",
     "チャンネル別に仕分け": "変換済みのmkv/mp4と対のcsvを、「仕分け/放送局名/」のフォルダに移動します。m2tsは動かしません。",
     "ファイル名の記号を全角に修正": "古い版で ; @ $ { } ~ ` に置き換わっていた記号を、本来の全角の記号に戻します。",
-    "変換済みm2tsを削除...": "変換済み(mkv/mp4がある)のm2tsだけを削除します。ごみ箱には入りません。mkv/mp4は削除しません。",
+    "変換済みm2tsを削除...": "変換済み(mkv/mp4がある)のm2tsだけを削除します。mkv/mp4は削除しません。ふだんは、ごみ箱には入りません(メニュー「設定」で、ごみ箱へ入れるようにもできます)。",
     "作品ごとに仕分け": "仕分け済みの放送局フォルダの中を、作品名のフォルダに分けます。実行前に一覧で確認でき、直前の1回は元に戻せます。",
     "再起動": "アプリを起動しなおします。プラグインを入れかえたあとの読み直しなどに使います。エンコードやスキャンの途中は、再起動できません。",
     "環境セットアップ": "このアプリが使う外部のツール(Python、rplsinfo、ffmpeg、ffprobe、VLC)がそろっているかを調べます。ffmpeg と ffprobe は、ここからダウンロードして、アプリと同じフォルダに置けます(インターネットへの接続が必要です)。",
@@ -3577,6 +3615,10 @@ MENU_TIPS = {
     "再生ソフトの指定を解除": "選んだ再生ソフトを解除します。VLCが入っていればVLCで、無ければWindowsの既定のアプリで開きます。",
     "常にCUDAデコードで変換": "ONにすると、おまかせ・モノラル二か国語の分離など、どのエンコード設定でもCUDA(GPU)でデコードします。VLCなどのプレーヤーでは出ないノイズが、エンコード後に出る時用です。NVIDIA製GPUが必要です。バッチファイルを直接選んだ場合は対象外です。",
     "切替のある録画は、TsSplitterで分割してから変換": "ONにすると、録画の途中で本チャンネル⇔サブチャンネルが切り替わっているファイルを見つけて、TsSplitter(番組情報とPMTの切替ごとに分割)で分けてから、エンコードします。分けたファイルは一覧の元の行の下に追加され、元のファイルは残ります。エンコードに失敗したときにも、分割して試しなおします。TsSplitter.exe は、このアプリに埋め込んであり、必要になったときに同じフォルダへ取り出します(自分で置いたものがあれば、そちらを使います)。",
+    "壊れたデータを捨てて変換": "ONにすると、受信エラーなどで壊れた印の付いたデータを、読みこむときに捨てます。映像の乱れが減ることがありますが、捨てた分だけコマや音が抜けて、音ずれの出方が変わることもあります。傷のある録画で、OFFのときと見くらべて使ってください。エンコード設定と、内蔵のバッチに効きます(自分で登録したバッチは変えません)。",
+    "縞取りもGPUで行う": "ONにすると、CUDA(GPU)でデコードする設定のとき、縞取り(yadif / bwdif)もGPUで行います。速くなることがあります。うまくいかなかったファイルは、自動で、CPUでの縞取りに戻してやりなおします。NVIDIA製GPUが必要です。",
+    "エンコード中は、PCを自動でスリープさせない": "ONにすると、エンコードとノイズ検査の間、放っておいてもPCがスリープしません(画面は消えます)。自分でスリープにしたとき・ノートPCを閉じたときは、止まります。",
+    "録画の削除は、ごみ箱へ入れる": "ONにすると、「変換済みm2tsを削除」「二重にエンコードしたファイルを探して削除」と、スマホからの削除で、ファイルをごみ箱へ入れます。ごみ箱を空にするまで、ドライブの空きは増えません。大きすぎるなどでごみ箱に入らないファイルは、消さずに知らせます。OFFのときは、完全に削除します。",
     "起動時に更新を確認する": "ONにすると、起動の数秒後に新しい版を確認して、あれば更新の案内を出します。",
     "旧版のバックアップを管理": "アップデートのたびに自動で作られる旧版のバックアップを、一覧・削除・その版に戻す、ができます。",
     "メニューの説明": "メニューの全項目と、その説明を、1つの画面で読めます(絞り込みもできます)。",
@@ -3841,7 +3883,7 @@ class LogTeeQueue(queue.Queue):
             pass
 
 
-APP_VERSION = "2026.12.12.1"
+APP_VERSION = "2026.12.22.1"
 UPDATE_BASE_URL = "https://raw.githubusercontent.com/tatata17/m2ts-encoder/main/"
 UPDATE_INFO_FILE = "version.json"
 UPDATE_BACKUP_KEEP = 5
@@ -6668,7 +6710,14 @@ def install_plugin_file(folder: str, entry: dict, base: str, log=lambda s: None)
         if os.path.exists(target):
             os.replace(target, target + ".bak")
             log(f"前の版を残しました: {entry['file']}.bak")
-        os.replace(tmp, target)
+            try:
+                os.replace(tmp, target)
+            except OSError:
+                os.replace(target + ".bak", target)     # 入れかえられなければ、前の版に戻す(プラグインが消えないように)
+                log(f"入れかえに失敗したので、前の版に戻しました: {entry['file']}")
+                raise
+        else:
+            os.replace(tmp, target)
     except OSError as e:
         raise PluginUpdateError(f"ファイルを置けませんでした: {e}")
     finally:
@@ -7551,17 +7600,19 @@ class DuplicateEncodeWindow(tk.Toplevel):
                 return
         total = sum(e.get("size", 0) for e in dels)
         preview = "\n".join(e["file"] for e in dels[:10]) + (f"\n…ほか{len(dels) - 10}件" if len(dels) > 10 else "")
+        to_bin = self.app.delete_to_bin()
         if not messagebox.askyesno(
                 "削除の確認",
                 f"{len(dels)}件(合計 {total / 1024 / 1024 / 1024:.2f} GB)を削除します。対のcsvも一緒に削除します。\n"
-                "ごみ箱には入らず、元には戻せません。\n\n" + preview + "\n\n削除しますか？",
+                + ("ごみ箱へ入れます(ごみ箱を空にするまで、ドライブの空きは増えません)。" if to_bin
+                   else "ごみ箱には入らず、元には戻せません。") + "\n\n" + preview + "\n\n削除しますか？",
                 icon="warning", parent=self):
             return
         ok, errors = 0, []
         for e in dels:
             path = e["path"]
             try:
-                os.remove(path)
+                delete_file(path, to_bin)
                 ok += 1
             except OSError as ex:
                 errors.append(f"{e['file']}: {ex}")
@@ -7569,7 +7620,7 @@ class DuplicateEncodeWindow(tk.Toplevel):
             csv_path = os.path.splitext(path)[0] + ".csv"
             if os.path.isfile(csv_path):
                 try:
-                    os.remove(csv_path)
+                    delete_file(csv_path, to_bin)
                 except OSError as ex:
                     errors.append(f"{os.path.basename(csv_path)}: {ex}")
         self.app.status_var.set(f"二重にエンコードしたファイル {ok}件を削除しました。")
@@ -8340,8 +8391,120 @@ def open_folder_in_explorer(folder: str) -> None:
     os.startfile(real if os.path.isdir(real) else folder)  # type: ignore[attr-defined]
 
 
-def send_to_recycle_bin(path: str) -> bool:
-    """ファイルを、ごみ箱へ入れる(Windows)。入れられたら True。ごみ箱が使えないとき(ほかの OS・ネットワークの場所など)は False"""
+def recycle_bin_accepts(path: str) -> Optional[bool]:
+    """
+    path が、ごみ箱に入るか(True / False。調べられなければ None)。
+    Windows は、ごみ箱に入らないもの(大きすぎる・ごみ箱の無い場所)を、そのまま完全に削除してしまうので、先に確かめる。
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        import winreg
+        kernel32 = ctypes.windll.kernel32
+        root = ctypes.create_unicode_buffer(1024)
+        if not kernel32.GetVolumePathNameW(os.path.abspath(path), root, len(root)):
+            return None
+        if kernel32.GetDriveTypeW(root.value) != 3:             # 3 = PC につないだドライブ。ネットワーク・USBメモリなどには、ごみ箱が無い
+            return False
+        volume = ctypes.create_unicode_buffer(64)
+        if not kernel32.GetVolumeNameForVolumeMountPointW(root.value, volume, len(volume)):
+            return None
+        guid = volume.value[volume.value.index("{"):volume.value.index("}") + 1]
+        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume" + "\\" + guid
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            if winreg.QueryValueEx(handle, "NukeOnDelete")[0]:   # 「ごみ箱に入れずに、すぐ削除する」になっている
+                return False
+            capacity = int(winreg.QueryValueEx(handle, "MaxCapacity")[0]) * 1024 * 1024
+        return os.path.getsize(path) <= capacity
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def delete_file(path: str, to_bin: bool, interactive: bool = True) -> None:
+    """
+    録画などを1つ削除する。できなければ OSError。
+    to_bin のときは、ごみ箱へ入れる。入れられないときは、消さずに OSError(知らないうちに、完全に削除しないように)。
+    interactive=False は、PC の前に人がいないとき(スマホからの操作)。ごみ箱に入ると確かめられたときだけ入れる。
+    """
+    if not to_bin:
+        os.remove(path)
+        return
+    accepts = recycle_bin_accepts(path)
+    if accepts is False or (accepts is None and not interactive):
+        raise OSError("ごみ箱に入れられない(大きすぎる・ごみ箱の無い場所など)ので、削除していません。"
+                      "完全に削除してよければ、メニュー「設定」の「録画の削除は、ごみ箱へ入れる」をOFFにしてください")
+    if not send_to_recycle_bin(path, warn=interactive):
+        raise OSError("ごみ箱に入れられませんでした(ほかのソフトで開いている、または取り消された)")
+
+
+# エンコードの間、PC が自動でスリープしないようにする
+_ES_CONTINUOUS, _ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+
+
+def set_execution_state(flags: int) -> bool:
+    """Windows に「作業中」と知らせる。効くのは、呼んだスレッドが動いている間だけ"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        call = ctypes.windll.kernel32.SetThreadExecutionState
+        call.argtypes, call.restype = [ctypes.c_uint], ctypes.c_uint
+        return bool(call(flags))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@contextlib.contextmanager
+def keep_awake(enabled: bool):
+    """with の中にいる間、PC を自動でスリープさせない(画面は、消えてよい)。長い処理をするスレッドの中で使う"""
+    active = enabled and set_execution_state(_ES_CONTINUOUS | _ES_SYSTEM_REQUIRED)
+    try:
+        yield active
+    finally:
+        if active:
+            set_execution_state(_ES_CONTINUOUS)
+
+
+OUTPUT_SIZE_RATIO = 0.5      # 変換後の大きさの目安(元の録画の半分)。開始前の案内に使う
+OUTPUT_SIZE_MIN_RATIO = 0.1  # これも空いていなければ、変換を始めない
+
+
+def find_space_shortages(paths: List[str]) -> List[Tuple[str, int, int]]:
+    """
+    これから変換する録画について、出力先(録画と同じ場所)の空きが、目安より少ないドライブを返す: [(場所, 空き, 要る目安)]
+    目安は、変換後の大きさの合計と、いちばん大きい1本ぶんの作業用。実際の大きさは、映像によって変わる。
+    """
+    groups: Dict[object, dict] = {}
+    for path in paths:
+        folder = os.path.dirname(path) or "."
+        try:
+            size, device = os.path.getsize(path), os.stat(folder).st_dev
+        except OSError:
+            continue
+        group = groups.setdefault(device, {"folder": folder, "sizes": []})
+        group["sizes"].append(size)
+    result = []
+    for group in groups.values():
+        need = int((sum(group["sizes"]) + max(group["sizes"])) * OUTPUT_SIZE_RATIO)
+        try:
+            free = shutil.disk_usage(group["folder"]).free
+        except OSError:
+            continue
+        if free < need:
+            result.append((group["folder"], free, need))
+    return result
+
+
+def format_gb(size: int) -> str:
+    return f"{size / 1024 ** 3:.1f} GB"
+
+
+def send_to_recycle_bin(path: str, warn: bool = False) -> bool:
+    """
+    ファイルを、ごみ箱へ入れる(Windows)。入れられたら True。ごみ箱が使えないとき(ほかの OS・ネットワークの場所など)は False。
+    warn=True なら、ごみ箱に入らず完全に削除されるときに、Windows が確認を出す。
+    """
     if sys.platform != "win32" or not os.path.exists(path):
         return False
     try:
@@ -8354,8 +8517,9 @@ def send_to_recycle_bin(path: str) -> bool:
                         ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
 
         FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x0004, 0x0010, 0x0040, 0x0400
-        operation = SHFILEOPSTRUCTW(None, FO_DELETE, os.path.abspath(path) + "\0\0", None,
-                                    FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI, False, None, None)
+        FOF_WANTNUKEWARNING = 0x4000
+        flags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | (FOF_WANTNUKEWARNING if warn else 0)
+        operation = SHFILEOPSTRUCTW(None, FO_DELETE, os.path.abspath(path) + "\0\0", None, flags, False, None, None)
         result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
         return result == 0 and not operation.fAnyOperationsAborted and not os.path.exists(path)
     except Exception:  # noqa: BLE001
@@ -9116,6 +9280,15 @@ class PluginHubWindow(tk.Toplevel):
         self.destroy()
 
 
+# メニュー「設定」の、ON/OFF だけの項目: (設定のキー, 表示名, 最初の値)
+SETTING_TOGGLES = (
+    ("drop_corrupt", "壊れたデータを捨てて変換(傷のある録画用)", "0"),
+    ("gpu_deint", "縞取りもGPUで行う(CUDAデコードのとき)", "0"),
+    ("keep_awake", "エンコード中は、PCを自動でスリープさせない", "1"),
+    ("delete_to_bin", "録画の削除は、ごみ箱へ入れる", "0"),
+)
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -9787,6 +9960,11 @@ class App(tk.Tk):
         settings_menu.add_checkbutton(
             label="切替のある録画は、TsSplitterで分割してから変換", variable=self.split_var, command=self._on_split_toggled
         )
+        settings_menu.add_separator()
+        self._setting_vars = {}
+        for key, label, default in SETTING_TOGGLES:
+            var = self._setting_vars[key] = tk.BooleanVar(value=self.settings.get(key, default) == "1")
+            settings_menu.add_checkbutton(label=label, variable=var, command=lambda k=key: self._on_setting_toggled(k))
         menubar.add_cascade(label="設定", menu=settings_menu)
 
         log_menu = tk.Menu(menubar, tearoff=0)
@@ -10318,6 +10496,10 @@ class App(tk.Tk):
     def _is_recording_row(self, data: dict) -> bool:
         return data["path"].lower().endswith(self._recording_extensions())
 
+    def delete_to_bin(self) -> bool:
+        """録画の削除で、ごみ箱へ入れるか(メニュー「設定」。プラグイン「スマホから操作する」も見る)"""
+        return self.settings.get("delete_to_bin", "0") == "1"
+
     def _delete_converted_m2ts(self):
         """
         変換済み(mkv/mp4が存在する)m2tsファイルを削除する。
@@ -10378,10 +10560,12 @@ class App(tk.Tk):
         if len(target_iids) > 10:
             preview_text += f"\n...ほか{len(target_iids) - 10}件"
 
+        to_bin = self.delete_to_bin()
         confirmed = messagebox.askyesno(
             "削除の確認",
-            f"{scope_label}変換済み{kind}ファイル {len(target_iids)}件を削除します。\n"
-            "この操作は元に戻せません(ごみ箱には入らず、完全に削除されます)。\n"
+            f"{scope_label}変換済み{kind}ファイル {len(target_iids)}件を{'ごみ箱へ入れます' if to_bin else '削除します'}。\n"
+            + ("(ごみ箱を空にするまで、ドライブの空きは増えません)\n" if to_bin
+               else "この操作は元に戻せません(ごみ箱には入らず、完全に削除されます)。\n") +
             "対応するmkv/mp4は削除されません。\n\n"
             f"{preview_text}\n\n続行しますか?",
             icon="warning",
@@ -10397,14 +10581,14 @@ class App(tk.Tk):
                 continue
             path = data["path"]
             try:
-                os.remove(path)
+                delete_file(path, to_bin)
                 deleted += 1
                 self.tree.delete(iid)
                 del self.row_data[iid]
             except Exception as e:
                 errors.append(f"{os.path.basename(path)}: {e}")
 
-        self.status_var.set(f"{deleted}件の{'m2ts' if not extra else '元の'}ファイルを削除しました。")
+        self.status_var.set(f"{deleted}件の{'m2ts' if not extra else '元の'}ファイルを{'ごみ箱へ入れました' if to_bin else '削除しました'}。")
 
         if errors:
             error_text = "\n".join(errors[:10])
@@ -11209,6 +11393,10 @@ class App(tk.Tk):
         self.after(100, self._poll_encode_queue)
 
     def _noise_check_worker(self, iids: List[str]):
+        with keep_awake(self.settings.get("keep_awake", "1") != "0"):
+            self._run_noise_check_queue(iids)
+
+    def _run_noise_check_queue(self, iids: List[str]):
         for index, iid in enumerate(iids, start=1):
             if self.stop_requested:
                 self.encode_queue.put(("stopped",))
@@ -11216,7 +11404,11 @@ class App(tk.Tk):
             data = self.row_data.get(iid)
             if not data:
                 continue
-            output_path = self._find_existing_output(iid)
+            try:
+                output_path = self._find_existing_output(iid)
+            except Exception as e:  # noqa: BLE001
+                self.encode_queue.put(("log", f"[ノイズ検査] 例外: {e}"))
+                continue
             if not output_path:
                 self.encode_queue.put(("log", f"[ノイズ検査] 変換済みファイルが見つからないためスキップ: {os.path.basename(data['path'])}"))
                 continue
@@ -12061,6 +12253,10 @@ class App(tk.Tk):
         self.settings["tssplitter_split"] = "1" if self.split_var.get() else "0"
         save_settings(self.settings)
 
+    def _on_setting_toggled(self, key: str):
+        self.settings[key] = "1" if self._setting_vars[key].get() else "0"
+        save_settings(self.settings)
+
     def _on_force_cuda_toggled(self):
         self.settings["force_cuda"] = "1" if self.force_cuda_var.get() else "0"
         save_settings(self.settings)
@@ -12406,7 +12602,20 @@ class App(tk.Tk):
             if not proceed:
                 return
 
-        self._begin_encoding(queue_items)
+        if self._confirm_free_space(queue_items):
+            self._begin_encoding(queue_items)
+
+    def _confirm_free_space(self, iids: List[str]) -> bool:
+        """空きが足りなくなりそうなら知らせて、続けるかを聞く。戻り値: 始めてよいか"""
+        shortages = find_space_shortages([self.row_data[iid]["path"] for iid in iids])
+        if not shortages:
+            return True
+        lines = "\n".join(f"・{folder}\n   空き {format_gb(free)} / 要る目安 {format_gb(need)}" for folder, free, need in shortages)
+        return messagebox.askyesno(
+            "空き容量の確認",
+            "ドライブの空きが、途中で足りなくなるかもしれません。\n\n" + lines +
+            "\n\n(目安は、変換後の大きさを元の録画の半分として計算しています。実際の大きさは、映像によって変わります)\n\nこのまま始めますか?",
+            icon="warning", parent=self)
 
     def _begin_encoding(self, queue_items: List[str]):
         """指定した行(batが割り当て済み)のエンコードキューを開始する"""
@@ -12482,6 +12691,8 @@ class App(tk.Tk):
             message += f"※既存の変換済みファイルが見つからなかった{without_old}件は、退避せずにエンコードします。\n\n"
         message += "続行しますか?"
         if not messagebox.askyesno("再エンコードの確認", message):
+            return
+        if not self._confirm_free_space(targets):
             return
 
         for iid in targets:
@@ -12594,7 +12805,7 @@ class App(tk.Tk):
         if not self.encoding_running:
             return
         self.stop_requested = True
-        self._append_log("中断が要求されました。現在のファイル終了後に停止します。")
+        self._append_log("中断が要求されました。処理中のファイルを、途中で止めます(作りかけの出力は、片づけます)。")
         if self._current_process is not None:
             try:
                 kill_process_tree(self._current_process)
@@ -12602,109 +12813,171 @@ class App(tk.Tk):
                 pass
 
     def _encode_worker(self, iids: List[str]):
+        with keep_awake(self.settings.get("keep_awake", "1") != "0"):
+            self._run_encode_queue(iids)
+
+    def _run_encode_queue(self, iids: List[str]):
+        """キューを上から順に処理する。1本で想定外のエラーが起きても、残りは続け、最後に必ず「終わった」と画面に知らせる"""
         work = list(iids)
         pos = 0
         while pos < len(work):
             iid = work[pos]
             pos += 1
-            index, total = pos, len(work)
             if self.stop_requested:
                 self.encode_queue.put(("stopped",))
                 return
-
-            data = self.row_data[iid]
-
-            # 再エンコードの場合は、既存の変換済みファイルを先に退避する
-            plan = data.pop("reencode_plan", None)
-            if plan:
-                stash = self._stash_previous_output(plan)
-                if stash is None:
-                    self.encode_queue.put(
-                        ("log", f"[エラー] 既存ファイルを退避できませんでした(他のソフトで開いていませんか?): {plan}")
-                    )
-                    self.encode_queue.put(("status", iid, "退避失敗", index, total))
-                    continue
-                data["reencode_old"] = (plan, stash)
-                self.encode_queue.put(("log", f"[再エンコード] 退避: {os.path.basename(plan)} → {os.path.basename(stash)}"))
-
-            self.encode_queue.put(("status", iid, "エンコード中", index, total))
-
-            # 本チャンネル⇔サブチャンネルの切替がある録画は、先にTsSplitterで分割する
-            can_split = self._can_split(data)
-            tool = None
-            if can_split:
-                changed, detail = detect_ts_service_change(data["path"])
-                if not changed:
-                    changed, detail = detect_head_timestamp_reset(data["path"])
-                if changed:
-                    self.encode_queue.put(("log", f"[分割] 録画に切替(サービスの切替、または先頭の別の映像)があります: {detail}"))
-                    tool = self._ensure_tssplitter()
-                    if tool is None:
-                        self.encode_queue.put(("log", "[注意] TsSplitter.exe を用意できないため分割できません。このままエンコードします(失敗する場合があります)"))
-                    else:
-                        new_iids = self._split_row(iid, tool)
-                        if new_iids:
-                            work[pos:pos] = new_iids
-                            continue
-
-            self._last_diag_label = None
-            self._last_cuda_failure = False
-            self._last_cuda_surfaces = False
             try:
-                returncode = self._run_bat(data["path"], data["bat_path"], iid)
-                if self.stop_requested:
-                    status = "中断"
-                elif returncode == 0:
-                    status = "完了"
+                self._encode_one(iid, work, pos)
+            except Exception as e:  # noqa: BLE001
+                self._report_encode_crash(iid, e, pos, len(work))
+        self.encode_queue.put(("all_done",))
+
+    def _report_encode_crash(self, iid: str, error: Exception, index: int, total: int):
+        """1本の処理が、想定外のエラーで止まったとき: 退避した元のファイルを戻し、その行を「失敗」にする"""
+        detail = f"{type(error).__name__}: {error}"
+        self.encode_queue.put(("log", f"[例外] {detail}"))
+        restored = self._restore_reencode_stash(iid)
+        self._last_diag_label = "失敗"
+        self.encode_queue.put(("diag", iid, "失敗", [(f"想定外のエラーで止まりました({detail})", 1, [])], restored))
+        self.encode_queue.put(("status", iid, "エラー", index, total))
+
+    def _restore_reencode_stash(self, iid: str) -> Optional[str]:
+        """再エンコードの前に退避した元のファイルが、退避したままなら、元に戻す。戻り値: 戻したファイル(戻すものが無ければ None)"""
+        reencode_old = self.row_data.get(iid, {}).pop("reencode_old", None)
+        if not reencode_old:
+            return None
+        restored = self._settle_reencode(reencode_old[0], reencode_old[1], None, "失敗")
+        self.encode_queue.put(("converted", iid, restored is not None))
+        return restored
+
+    def _encode_one(self, iid: str, work: List[str], pos: int):
+        """キューの1本を処理する。分割・やりなおしのときは、work の pos の位置に、続けて処理する行を足す"""
+        index, total = pos, len(work)
+        data = self.row_data[iid]
+
+        if self._too_little_space(iid, index, total):
+            return
+
+        # 再エンコードの場合は、既存の変換済みファイルを先に退避する
+        plan = data.pop("reencode_plan", None)
+        if plan:
+            stash = self._stash_previous_output(plan)
+            if stash is None:
+                self.encode_queue.put(
+                    ("log", f"[エラー] 既存ファイルを退避できませんでした(他のソフトで開いていませんか?): {plan}")
+                )
+                self.encode_queue.put(("status", iid, "退避失敗", index, total))
+                return
+            data["reencode_old"] = (plan, stash)
+            self.encode_queue.put(("log", f"[再エンコード] 退避: {os.path.basename(plan)} → {os.path.basename(stash)}"))
+
+        self.encode_queue.put(("status", iid, "エンコード中", index, total))
+
+        # 本チャンネル⇔サブチャンネルの切替がある録画は、先にTsSplitterで分割する
+        can_split = self._can_split(data)
+        tool = None
+        if can_split:
+            changed, detail = detect_ts_service_change(data["path"])
+            if not changed:
+                changed, detail = detect_head_timestamp_reset(data["path"])
+            if changed:
+                self.encode_queue.put(("log", f"[分割] 録画に切替(サービスの切替、または先頭の別の映像)があります: {detail}"))
+                tool = self._ensure_tssplitter()
+                if tool is None:
+                    self.encode_queue.put(("log", "[注意] TsSplitter.exe を用意できないため分割できません。このままエンコードします(失敗する場合があります)"))
                 else:
-                    status = f"エラー(code {returncode})"
-            except Exception as e:
-                returncode = 1
-                status = "エラー"
-                self.encode_queue.put(("log", f"[例外] {e}"))
-
-            failed = (returncode != 0 or self._last_diag_label == "失敗")
-            is_preset = str(data.get("bat_path") or "").startswith(PRESET_PREFIX)
-            if failed and self._last_cuda_surfaces and is_preset and not data.get("cuda_low_threads") \
-                    and not data.get("cpu_decode") and not self.stop_requested:
-                # GPUのデコードで、作業用の領域が足りずに始められなかった(ffmpegが「スレッドを減らせ」と言っている)。
-                # 分割やCPUへの切り替えより先に、デコードのスレッド数を減らして、GPUのままやりなおす
-                data["cuda_low_threads"] = True
-                self.encode_queue.put(("log", "[やりなおし] CUDA(GPU)のデコードで作業用の領域が足りなかったため、"
-                                              "デコードのスレッド数を減らしてやりなおします"))
-                self.encode_queue.put(("status", iid, "待機中", index, total))
-                work.insert(pos, iid)
-                continue
-
-            # 失敗したときは、切替が見つけられなかっただけかもしれないので、分割して試しなおす
-            if failed and can_split and not self.stop_requested:
-                tool = tool or self._ensure_tssplitter()
-                if tool is not None:
-                    why = "CUDA(GPU)でのデコードに失敗したため" if self._last_cuda_failure else "エンコードに失敗したため"
-                    self.encode_queue.put(("log", f"[分割] {why}、TsSplitterで分割してから試しなおせるか調べます(録画の途中の切替が原因のことがあります)"))
                     new_iids = self._split_row(iid, tool)
                     if new_iids:
                         work[pos:pos] = new_iids
-                        continue
-            if failed and self._last_cuda_failure and not data.get("cpu_decode") and not self.stop_requested \
-                    and is_preset:  # CPUに切り替えられるのは「設定」だけ(バッチは中身を変えない)
-                # CUDAが受け付けない映像だった(分割で作ったファイルや、分割しても1本だった・分割の対象でないファイル)。
-                # ここまで来たら分割では直らないので、このファイルに限りCPUデコードでやりなおす
-                data["cpu_decode"] = True
-                self.encode_queue.put(("log", "[やりなおし] CUDA(GPU)のデコードに失敗したため、"
-                                              "このファイルだけCPUでデコードしてやりなおします"))
-                self.encode_queue.put(("status", iid, "待機中", index, total))
-                work.insert(pos, iid)
-                continue
-            if failed and self._last_cuda_failure:
-                self.encode_queue.put(("log", "[注意] CUDA(GPU)でのデコードに失敗し、CPUでのデコードでも変換できませんでした"
-                                              if data.get("cpu_decode") else
-                                              "[注意] CUDA(GPU)でのデコードに失敗しています。"
-                                              "メニュー「設定」の「常にCUDAデコードで変換」をOFFにすると、CPUでデコードします"))
+                        return
 
-            self.encode_queue.put(("status", iid, status, index, total))
+        self._last_diag_label = None
+        self._last_cuda_failure = False
+        self._last_cuda_surfaces = False
+        self._last_gpu_deint = False
+        try:
+            returncode = self._run_bat(data["path"], data["bat_path"], iid)
+            if self.stop_requested:
+                status = "中断"
+            elif returncode == 0:
+                status = "完了"
+            else:
+                status = f"エラー(code {returncode})"
+        except Exception as e:  # noqa: BLE001
+            self._report_encode_crash(iid, e, index, total)
+            return
 
-        self.encode_queue.put(("all_done",))
+        failed = (returncode != 0 or self._last_diag_label == "失敗")
+        if failed:
+            self._restore_reencode_stash(iid)    # エンコードを始める前に失敗したとき(設定が見つからない、など)
+        is_preset = str(data.get("bat_path") or "").startswith(PRESET_PREFIX)
+        if failed and self._last_gpu_deint and not data.get("no_gpu_deint") and not self.stop_requested:
+            # GPUでの縞取りが原因かもしれないので、まず縞取りだけCPUに戻して、やりなおす
+            data["no_gpu_deint"] = True
+            self.encode_queue.put(("log", "[やりなおし] GPUで縞取りをする変換に失敗したため、縞取りをCPUに戻してやりなおします"))
+            self.encode_queue.put(("status", iid, "待機中", index, total))
+            work.insert(pos, iid)
+            return
+        if failed and self._last_cuda_surfaces and is_preset and not data.get("cuda_low_threads") \
+                and not data.get("cpu_decode") and not self.stop_requested:
+            # GPUのデコードで、作業用の領域が足りずに始められなかった(ffmpegが「スレッドを減らせ」と言っている)。
+            # 分割やCPUへの切り替えより先に、デコードのスレッド数を減らして、GPUのままやりなおす
+            data["cuda_low_threads"] = True
+            self.encode_queue.put(("log", "[やりなおし] CUDA(GPU)のデコードで作業用の領域が足りなかったため、"
+                                          "デコードのスレッド数を減らしてやりなおします"))
+            self.encode_queue.put(("status", iid, "待機中", index, total))
+            work.insert(pos, iid)
+            return
+
+        # 失敗したときは、切替が見つけられなかっただけかもしれないので、分割して試しなおす
+        if failed and can_split and not self.stop_requested:
+            tool = tool or self._ensure_tssplitter()
+            if tool is not None:
+                why = "CUDA(GPU)でのデコードに失敗したため" if self._last_cuda_failure else "エンコードに失敗したため"
+                self.encode_queue.put(("log", f"[分割] {why}、TsSplitterで分割してから試しなおせるか調べます(録画の途中の切替が原因のことがあります)"))
+                new_iids = self._split_row(iid, tool)
+                if new_iids:
+                    work[pos:pos] = new_iids
+                    return
+        if failed and self._last_cuda_failure and not data.get("cpu_decode") and not self.stop_requested \
+                and is_preset:  # CPUに切り替えられるのは「設定」だけ(バッチは中身を変えない)
+            # CUDAが受け付けない映像だった(分割で作ったファイルや、分割しても1本だった・分割の対象でないファイル)。
+            # ここまで来たら分割では直らないので、このファイルに限りCPUデコードでやりなおす
+            data["cpu_decode"] = True
+            self.encode_queue.put(("log", "[やりなおし] CUDA(GPU)のデコードに失敗したため、"
+                                          "このファイルだけCPUでデコードしてやりなおします"))
+            self.encode_queue.put(("status", iid, "待機中", index, total))
+            work.insert(pos, iid)
+            return
+        if failed and self._last_cuda_failure:
+            self.encode_queue.put(("log", "[注意] CUDA(GPU)でのデコードに失敗し、CPUでのデコードでも変換できませんでした"
+                                          if data.get("cpu_decode") else
+                                          "[注意] CUDA(GPU)でのデコードに失敗しています。"
+                                          "メニュー「設定」の「常にCUDAデコードで変換」をOFFにすると、CPUでデコードします"))
+
+        self.encode_queue.put(("status", iid, status, index, total))
+
+    def _too_little_space(self, iid: str, index: int, total: int) -> bool:
+        """
+        1本ごとの、始める前の空きの確認。まず入りきらないときは、始めずに「失敗」にして True を返す。
+        足りないかもしれないだけのときは、ログに出して続ける(確認の画面は出さない。夜間やスマホからの操作で、止まらないように)
+        """
+        path = self.row_data[iid]["path"]
+        try:
+            size, free = os.path.getsize(path), shutil.disk_usage(os.path.dirname(path) or ".").free
+        except OSError:
+            return False
+        if free >= size * OUTPUT_SIZE_RATIO:
+            return False
+        if free >= size * OUTPUT_SIZE_MIN_RATIO:
+            self.encode_queue.put(("log", f"[注意] ドライブの空きが少なく、途中で足りなくなるかもしれません(空き {format_gb(free)} / 録画 {format_gb(size)})"))
+            return False
+        message = f"ドライブの空きが足りないので、始めませんでした(空き {format_gb(free)} / 録画 {format_gb(size)})"
+        self.encode_queue.put(("log", f"[エラー] {os.path.basename(path)}: {message}"))
+        plan = self.row_data[iid].pop("reencode_plan", None)      # 前の変換済みファイルは、動かしていないので、そのまま残る
+        self.encode_queue.put(("diag", iid, "失敗", [(message, 1, [])], plan))
+        self.encode_queue.put(("status", iid, "空き容量不足", index, total))
+        return True
 
     def _ensure_tssplitter(self) -> Optional[str]:
         """TsSplitter.exe のパスを返す。置かれていなければ、埋め込みのものを取り出す"""
@@ -12893,6 +13166,19 @@ class App(tk.Tk):
             if self.settings.get("encoder", "auto") == "auto":
                 self._encoder_avail_ready()  # 未調査なら、ここで調べる
             self._apply_active_encoder()
+            if self.settings.get("drop_corrupt", "0") == "1":
+                options = dict(options, drop_corrupt=True)
+                self.encode_queue.put(("log", "[設定] 「壊れたデータを捨てて変換」がONのため、壊れた印の付いたデータを、読みこむときに捨てます"))
+            if self.settings.get("gpu_deint", "0") == "1" and not self.row_data.get(iid, {}).get("no_gpu_deint"):
+                wanted = dict(options, gpu_deint=True)
+                if uses_gpu_deint(wanted):
+                    name = f"{normalize_encode_options(options)['deint']}_cuda"
+                    if ffmpeg_has_filter(name):
+                        options = wanted
+                        self._last_gpu_deint = True
+                        self.encode_queue.put(("log", f"[設定] 縞取りも、GPUで行います({name})"))
+                    else:
+                        self.encode_queue.put(("log", f"[設定] この ffmpeg には {name} が無いので、縞取りはCPUで行います"))
             encoder = get_active_encoder()
             if encoder != "nvenc":
                 self.encode_queue.put(("log", f"[設定] エンコーダー: {_ENCODER_LABEL[encoder]}"
@@ -12917,6 +13203,9 @@ class App(tk.Tk):
             # UTF-8で書き出す(ffmpegのメタデータ引数(主音声/副音声等)がchcp 65001区間で
             # 正しく渡るようにするため)。コロン置換は半角ハイフンを使っているので、
             # コードページ起因の文字化け(全角コロンのバイト境界ずれ)は発生しない。
+            if self.settings.get("drop_corrupt", "0") == "1":
+                content = enable_drop_corrupt_in_batch(content)
+                self.encode_queue.put(("log", "[設定] 「壊れたデータを捨てて変換」がONのため、壊れた印の付いたデータを、読みこむときに捨てます"))
             with io.open(temp_bat_path, "w", encoding="utf-8", newline="\r\n") as f:
                 f.write(content)
             actual_bat_path = temp_bat_path
